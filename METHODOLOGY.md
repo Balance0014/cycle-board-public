@@ -2,12 +2,12 @@
 
 菜单栏「看板」图标的数据、程序和结论图。目的：用历史周期规律判断现在处在哪一格、接下来历史上更常往哪走。
 
-英文提要：This file is the operating methodology. The interface and these rules are in Chinese. Install and run instructions, in Chinese and English, are in `README.md`. Data terms are in `DATA.md`. This is not a private operations diary.
+英文提要：This file is the operating methodology. The interface and these rules are in Chinese. Install and run instructions are in `README.md` (English) and `README.zh-CN.md` (Chinese). Data terms are in `DATA.md`. This is not a private operations diary.
 
 公开版说明：下面的规则和计算口径与内部使用的看板相同。已去掉只给维护者看的本机路径和交接笔记。原始第三方序列不在归档里，由 `pipeline/fetch.py` 在运行时向各来源获取。已算好的结论和图在 `results/` 与 `看板/`。
 
 
-菜单栏图标是一条上涨折线（更早的名字是「美国四年周期」四个字）。下面从「怎么运转」起是看板上的口径。安装命令和数据条款见 `README.md`、`DATA.md`。
+菜单栏图标是一条上涨折线（更早的名字是「美国四年周期」四个字）。下面从「怎么运转」起是看板上的口径。安装命令见 `README.zh-CN.md`，数据条款见 `DATA.md`。
 
 ## 怎么运转
 
@@ -31,7 +31,7 @@
   4. 运行 `gh workflow run daily.yml`，让云端立刻重出图。
 - **数据不准或停了，菜单栏自己报警**：程序只读 `看板/状态.json` 和今天的日期判断，不靠任何外部服务。
   - 数据超过 3 天没更新，或第二来源对不上：菜单栏图标变红，后面加三角感叹号。云端停了、验收不过、本机同步不了，最后都表现为数据变旧，所以都逃不掉。
-  - 有结论变了还没复核：图标变橙，后面加三角感叹号，下拉里写明几处。认可或退回的命令见 `README.md`。
+  - 有结论变了还没复核：图标变橙，后面加三角感叹号，下拉里写明几处。认可或退回的命令见 `README.zh-CN.md`。
   - 某张图的报警信号响了（比如比特币跌破 200 周均线）：图标变橙、不加感叹号；下拉最上面一条「● 报警字」（信号卡自带，验收会查每张报警卡都有），下面直接写那一页「对现在」的结论（2026-11-19「结论是啥」）。报警解除后，下一次同步（最多 30 分钟）图标和这几行自己消失。
   - 一切正常：下拉第一行只写「几月几日几点更新」，不写「来源核对一致」「已同步」这类维护用的话（2026-11-19：用户不该看到）。每个题目子菜单第一行写「几点更新 · 最新数据到哪天」（`状态.json` 的「更新」「最新数据」）。
   - 图标跟系统别的图标一样黑白。菜单栏的颜色是程序自己画进图标的（有的系统不按染色设置给菜单栏图标上色，染了反而画成深色看不见）。
@@ -124,6 +124,6 @@
 | `改动记录.md` | 结论和规则每次变了什么，最新的在上面；菜单里能看到 |
 | `看板/` | 菜单里显示的图（和同名 `.json` 悬停说明），每个子文件夹是一个题目 |
 | `app/` | 菜单栏程序 |
-| `README.md` | 安装、运行、限制（中英） |
+| `README.md` · `README.zh-CN.md` | 安装、运行、限制（英文 · 中文） |
 | `DATA.md` | 数据条款，和代码许可证分开 |
 | `demo/` | 可选的合成数据自检，不代替真实数据 |
