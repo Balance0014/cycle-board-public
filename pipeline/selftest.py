@@ -301,6 +301,21 @@ def main():
     probs = fetch.problems(reg, dt.date(2026, 12, 1))
     case("数据问题：每天更新的停了 12 天要报", any(p["名"] == "实际利率" for p in probs))
 
+    # 9 第二来源核对标普（12-01 加）：席勒表最新一个月是单日收盘价，跟整月均价差几个百分点也不报；更早的月份真对不上照样报
+    import crosscheck
+    full = {(2026, 8): 6900.0, (2026, 9): 7000.0, (2026, 10): 7200.0, (2026, 11): 7300.0}
+
+    def fake(oct_, nov):
+        sh = {**full, (2026, 10): oct_, (2026, 11): nov}
+        return lambda key: ([(dt.date(y, m, 1), v) for (y, m), v in sh.items()] if key == "sp500_monthly"
+                            else [(dt.date(y, m, x), v) for (y, m), v in full.items() for x in range(1, 21)])
+    crosscheck.parse = fake(7200.0, 7300.0 * 1.031)
+    r = crosscheck.check_sp()
+    case("标普核对：席勒最新一个月是单日价，差 3% 不报", r["通过"] is True and "2026-11" not in r["明细"], json.dumps(r, ensure_ascii=False))
+    crosscheck.parse = fake(7200.0 * 1.02, 7300.0)
+    r = crosscheck.check_sp()
+    case("标普核对：更早的整月对不上 2% 要报", r["通过"] is False, json.dumps(r, ensure_ascii=False))
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 项通过" + (f"；不通过：{'、'.join(bad)}" if bad else ""))
     return 1 if bad else 0

@@ -1,6 +1,6 @@
 """第二来源核对：同一个价格用另一家独立来源再拿一遍，对不上就不许出图。
 
-- 标普：席勒月均价 对 美联储数据库的标普日收盘算出来的月均价（重叠的完整月份）
+- 标普：席勒月均价 对 美联储数据库的标普日收盘算出来的月均价（重叠的完整月份；席勒表最新一个月是单日收盘价，不核）
 - 比特币、以太坊：币量参考价 对 Coinbase 交易所日线收盘（看板用到的每个年末；比特币还有每一轮顶和底那天）
 - 纳指：只有纳斯达克官方一家（经美联储数据库转发），登记为单一来源
 - 十年期国债利率：美联储数据库 对 美国财政部官网，最近 60 个共同交易日
@@ -35,7 +35,10 @@ def check_sp():
     for d, v in parse("sp500_daily"):
         daily[(d.year, d.month)].append(v)
     today = dt.date.today()
-    months = sorted(k for k in daily if k in shiller and k != (today.year, today.month) and len(daily[k]) >= 15)
+    # 席勒表最新一个月不是月均，是某一天的收盘价（表底自己注明，如「Nov price is Nov 12th close」），下个月更新时才换成月均。
+    # 12-01 拿 11 月这个单日价对整月均价差 3.1%，误报红；每个月初到席勒更新前都会这样。最新一个月不核。
+    newest = max(shiller) if shiller else None
+    months = sorted(k for k in daily if k in shiller and k != newest and k != (today.year, today.month) and len(daily[k]) >= 15)
     months = months[1:]  # 第一个月可能不完整
     diffs = {f"{y}-{m:02d}": round(shiller[(y, m)] / (sum(daily[(y, m)]) / len(daily[(y, m)])) - 1, 5)
              for y, m in months}

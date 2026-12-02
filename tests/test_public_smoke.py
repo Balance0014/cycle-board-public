@@ -51,8 +51,8 @@ def test_layout():
     check("sources registry present", (ROOT / "data" / "sources.json").is_file())
     check("charts present", len(list((ROOT / "看板").rglob("*.png"))) == 15)
     yml = (ROOT / ".github" / "workflows" / "daily.yml").read_text(encoding="utf-8")
-    active = [ln for ln in yml.splitlines() if ln.strip() == "schedule:" or ln.strip().startswith("- cron:")]
-    check("schedule not active", active == [])
+    # The owner turned the twice-daily schedule on (2026-11-27); forks still need it enabled by hand.
+    check("manual run available", "workflow_dispatch:" in yml)
 
 
 def test_definitions():

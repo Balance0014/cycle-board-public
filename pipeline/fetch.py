@@ -306,8 +306,9 @@ def parse(key: str, metric: str = "PriceUSD"):
 
 def treasury_rates(year: int, cols=("10 Yr", "3 Mo")):
     """第二来源（只用来核对）：美国财政部官网公布的每日国债利率，返回 {列名: {日期: 利率}}。"""
-    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
-           f"{year}/all?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv")
+    # 12-01 财政部网站改版，旧地址（daily-treasury-rates.csv/年份/all?...）404；新地址是改版后页面自己用的每年存档，格式不变
+    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+           f"daily-treasury-rate-archives/par-yield-curve-rates-{year}.csv")
     rows = list(csv.reader(io.StringIO(http_get(url).decode())))
     out = {}
     for c in cols:
