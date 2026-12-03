@@ -6,6 +6,8 @@
 
 公开维护身份：[Balance0014](https://github.com/Balance0014) · [X](https://x.com/balance0014)
 
+想直接用大白话问？装上[加密研究技能包](https://github.com/Balance0014/crypto-research-skills)，Claude Code 和其他 AI 助手会读这个看板公开的数据，告诉你比特币现在处在周期的哪个位置，并附出处。
+
 ## 不是投资建议
 
 这里的「涨」「跌」「有用」只表示历史样本里发生过的次数，不是对未来收益的承诺，也不是买卖建议。样本会改、指数会修订、有的序列很短。不要用它下单。
