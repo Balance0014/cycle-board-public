@@ -95,11 +95,14 @@ def so_line(signals, rows, bear_row):
     flat = all(r["判断"] == K.VERDICT_WORDS[2] for r in cyc)
     gap = -K.GOLD_BEAR * 100 - float(dd["值"].rstrip("%"))
     if dd["报警"]:
-        head = f"对现在：要小心。月均金价比最高跌超两成，以前 {bear_row['之后'].split('/')[1]} 轮里 1 年后更高的只有 {bear_row['之后'].split('/')[0]} 轮"
+        k, n = map(int, bear_row["之后"].split("/"))
+        few = "只有" if 2 * k < n else "有"
+        heads = (f"对现在：要小心。月均金价比最高跌超两成，以前 {n} 轮里 1 年后更高的{few} {k} 轮",
+                 f"对现在：要小心。月均金价比最高跌超两成，以前 {n} 轮{few} {k} 轮 1 年后更高")
     else:
-        head = f"对现在：说不准。月均金价比最高低 {dd['值'].lstrip('-')}，再跌 {abs(gap):.0f} 点报警"
-    tail = "；常说的规律都预测不了金价" if flat else "；有用的规律见表里标色那几行"
-    return {"字": head + tail, "色": "顶" if dd["报警"] else "平",
+        heads = (f"对现在：说不准。月均金价比最高低 {dd['值'].lstrip('-')}，再跌 {abs(gap):.0f} 点报警",)
+    tails = ("；常说的规律都预测不了金价", "；常说的规律都预测不了") if flat else ("；有用的规律见表里标色那几行", "；有用的规律看标色的行")
+    return {"字": K.fit(*(h + t for h in heads for t in tails), heads[-1]), "色": "顶" if dd["报警"] else "平",
             "依据": "跌超两成的几轮见本图的表；衰退、降息、实际利率之后金价 1 年后更高的概率都和平时差不多"}
 
 

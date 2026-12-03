@@ -6,7 +6,9 @@ import calendar
 import contextlib
 import datetime as dt
 import html
+import itertools
 import json
+import random
 import re
 import sys
 from pathlib import Path
@@ -20,7 +22,8 @@ from topics import TOPICS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
-SO_MAX, READ_MAX = 50, 30   # 「对现在」一句、「怎么读」每条最多几个字（2026-11-19：要直接结论，不写长段）
+NUM_RE = r"图[一二三四五六七八九十0-9]|第[一二三四五六七八九十0-9、]+张图"   # 给用户看的字里不编「图一、第二张图」这种号（2026-11-19）
+SO_MAX, READ_MAX = K.SO_MAX, 30   # 「对现在」一句、「怎么读」每条最多几个字（2026-11-19：要直接结论，不写长段；SO_MAX 在 defs 一处）
 TIP_MAX = 60                 # 悬停说明每条最多几个字，2026-11-19：要直接结论
 # 图三：11-18 两套独立程序各算一遍对上的历史事件（衰退、倒挂），之后不许变
 REC_FROZEN = ("1854-12~1854-12;1857-07~1858-12;1860-11~1861-06;1865-05~1867-12;1869-07~1870-12;1873-11~1879-03;"
@@ -61,6 +64,16 @@ def part(key):
         FAILS.append((who, f"{who or '全看板'} 的验收程序出错：{type(e).__name__}: {e}"))
     finally:
         CUR[0] = None
+
+
+def check_so(label, outs):
+    """「对现在」的每一种可能都拼过一遍：都以「对现在：」开头、都不超 SO_MAX 字。
+    12-03 加：黄金报警一响句子变成 53 字，验收不过、退回上一版，报警反而没显示；原来只查当天那一句，报警没响时查不出来。"""
+    txt = [o["字"] if isinstance(o, dict) else o for o in outs]
+    bad = [x for x in txt if not (x.startswith("对现在：") and len(x) <= SO_MAX)]
+    check(txt and not bad, f"{label}「对现在」{len(txt)} 种情况里 {len(bad)} 种太长（最多 {SO_MAX} 字），如 {len(bad[0]) if bad else 0} 字：{bad[0] if bad else ''}")
+    num = [x for x in txt if re.search(NUM_RE, x)]   # 12-03 实跑查出：说短时写的「多图一致」里有「图一」
+    check(not num, f"{label}「对现在」{len(num)} 种情况里有编号字样，如：{num[0] if num else ''}")
 
 
 def check_word(label, k, n, base, word):
@@ -211,6 +224,23 @@ def run(today=None, skip=()):
         for x in tl:
             a, b = x["名"].split()[-1].split("/") if "/" in x["名"] else (0, 0)
             check(int(a) <= int(b), f"时间线 {x['名']} 次数不对")
+    # 7b 「对现在」所有情况都放得下（12-03 加）：四种年份 × 年初年末 × 两列成立与否 × 比特币在每一段里或之前（跨年最长写法）
+    with part('board1'):
+        D_, outs = K.D, []
+        for y, m in itertools.product(range(2026, 2030), (1, 10, 12)):
+            td = D_(y, m, 15)
+            for nm, inside in itertools.product(("大底", "减半", "破前高", "见顶"), (True, False)):
+                mk = [(nm, D_(y, m, 1), D_(y + 1, 12, 1))] if inside else [(nm, D_(y + 1, 10, 1), D_(y + 2, 12, 1))]
+                for ck in itertools.product((True, False), repeat=4):
+                    outs.append(B.so_main_line(td, dict(enumerate(ck)), mk))
+        check_so("四年周期总表", outs)
+        names = [r["名称"] for r in res["显示"]["明年"]["行"]]
+        rnd, outs = random.Random(1203), []
+        for i in range(3000):   # 每个品种每季度涨 / 偏涨 / 不稳 / 偏跌 / 跌随机配，外加全涨、全跌
+            labs = ["涨"] * 12 if i == 0 else ["跌"] * 12 if i == 1 else [rnd.choice(("涨", "偏涨", "不稳", "偏跌", "跌")) for _ in range(12)]
+            rows_ = [{"名称": n, "格子": [{"字": labs[j * 4 + q]} for q in range(4)], "低点": {"上板": i % 2 == 0}} for j, n in enumerate(names)]
+            outs += [B.so_next_line(rows_, w) for w in ("今年", "明年")]
+        check_so("四年周期按季度", outs)
     # 8 已过去的历史事实不许变（独立复核 11-18 对过）：四次减半前后最大回撤
     with part('board1'):
         dips = [round(d["最大回撤"], 3) for d in res["明细"]["减半坑（不上板）"]["各次"]]
@@ -269,6 +299,9 @@ def run(today=None, skip=()):
         hot = [{"名": "比200周均线", "报警": True}, {"名": "离这轮顶", "报警": False}]
         a, b = B4.so_line(calm, g7["行"][1], -0.5, K.BTC_DEEP), B4.so_line(hot, g7["行"][1], -0.5, K.BTC_DEEP)
         check(a["色"] == "平" and b["色"] == "顶" and a["字"] != b["字"], "图四：报警响了，「对现在」却没跟着变")
+        check_so("比特币周期", [B4.so_line([{"名": "比200周均线", "报警": x}, {"名": "离这轮顶", "报警": y}], row, dd, K.BTC_DEEP)
+                             for x, y in itertools.product((True, False), repeat=2)
+                             for row in (g7["行"][1], {"之后": "12/15"}, {"之后": "15/15"}) for dd in (-0.1, -0.9, None)])
     # 16 图五 黄金：判断词、历史跌超两成的月份、第一次降息和图二同一套、报警开关
     with part('board5'):
         j5 = r5["明细"]["全部判断"]
@@ -287,6 +320,11 @@ def run(today=None, skip=()):
         hot = [{"名": "离历史最高", "报警": True, "值": "-25%"}]
         a, b = B5.so_line(calm, g9["行"], g9["行"][3]), B5.so_line(hot, g9["行"], g9["行"][3])
         check(a["色"] == "平" and b["色"] == "顶" and "跌超两成" in b["字"] and a["字"] != b["字"], "图五：报警响了，「对现在」却没跟着变")
+        flat5 = [dict(r, 判断=K.VERDICT_WORDS[2]) for r in g9["行"]]
+        some5 = [dict(r, 判断=K.VERDICT_WORDS[0]) for r in g9["行"]]
+        check_so("黄金", [B5.so_line([{"名": "离历史最高", "报警": h, "值": v}], rows_, br)
+                        for h, v in ((True, "-25.55%"), (True, "-60%"), (False, "-19.99%"), (False, "-3%"))
+                        for rows_ in (g9["行"], flat5, some5) for br in (g9["行"][3], {"之后": "12/15"}, {"之后": "2/15"})])
         gm = [(d, v) for d, v in parse("gold") if d >= K.GOLD_START]
         want5 = [round((v / max(x for _, x in gm[:i + 1]) - 1) * 100, 2) for i, (_, v) in enumerate(gm)][-(K.TREND_MONTHS + 1):]
         for s_ in g8["信号"]:
@@ -316,8 +354,12 @@ def run(today=None, skip=()):
         outs = [B6.so_line([{"名": "油价比一年前", "报警": a1, "值": v1}, {"名": "离5年最高", "报警": a2, "值": v2}], g12["行"])
                 for v1, a1, v2, a2 in cases]
         check(outs[0]["色"] == outs[1]["色"] == "顶" and outs[2]["色"] == "平" and "要小心" in outs[0]["字"]
-              and "又创 5 年新高" in outs[1]["字"] and "又创 5 年新高" not in outs[0]["字"]
+              and "创 5 年新高" in outs[1]["字"] and "创 5 年新高" not in outs[0]["字"]
               and "没过五成线" in outs[2]["字"], "图六：报警开关变了，「对现在」却没跟着变")
+        long6 = [{"比例": "100%", "平时": "100%"}] * 2
+        check_so("原油", [B6.so_line([{"名": "油价比一年前", "报警": a1, "值": v1}, {"名": "离5年最高", "报警": a2, "值": v2}], rows_)
+                        for v1, a1 in (("+155%", True), ("+52%", True), ("+49%", False), ("-45%", False))
+                        for v2, a2 in (("+3%", True), ("-30%", False)) for rows_ in (g12["行"], long6)])
         om = {(d.year, d.month): v for d, v in parse("oil")}
         oks = sorted(om)[-(K.TREND_MONTHS + 1):]
         seq = sorted(om)
@@ -381,6 +423,10 @@ def run(today=None, skip=()):
                               {"名": "利差比一年前", "报警": fake_sp.lstrip("+") >= "1", "值": fake_sp}], g13["行"])
             check(want in out["字"] and (out["色"] == "平") == (want == "钱不紧") and len(out["字"]) <= SO_MAX,
                   f"金融状况：报警开关变了，「对现在」却没跟着变或太长：{out['字']}")
+        long7 = [{"比例": "100%", "平时": "100%", "之后": "10/10"}] * 3
+        check_so("金融状况", [B7.so_line([{"名": "金融状况指数", "报警": a1, "值": v1}, {"名": "利差比一年前", "报警": a2, "值": v2}], rows_)
+                          for v1, a1 in (("-0.55", False), ("+1.25", True)) for v2, a2 in (("-0.25", False), ("+2.25", True))
+                          for rows_ in (g13["行"], long7)])
         nfr = parse("nfci")
         nd, nv = nfr[-1]
         ends7, y, m = [], nd.year, nd.month
@@ -414,6 +460,28 @@ def run(today=None, skip=()):
                 check(q["名"].split(" ")[0] in g0["对现在"]["字"], f"共振总表「对现在」漏了 {q['名']}")
         fake = [{"号": 1}, {"号": 1}], [{"号": 1}, {"号": -1}], [{"号": 0}, {"号": 1}], [{"号": 0}]
         check([B0.join(x)[0] for x in fake] == list(K.RES_JOIN), "共振总表 合起来的规则算错")
+        qs = [q["名"].split(" ")[0] for q in g0["事"]]
+        chart = max((o["图"] for q in g0["事"] for o in q["看法"]), key=len)
+
+        def word0(q, s):
+            return (K.RES_UP if s > 0 else K.RES_DOWN)["衰退" if q == "衰退" else "资产"]
+
+        def grp0(q, st):
+            if st in (1, -1):    # 共振
+                return {"看法": [{"号": st, "向": word0(q, st), "图": chart}] * 3, "合起来": K.RES_JOIN[0], "方向": st}
+            if st == 0:          # 打架
+                return {"看法": [{"号": 1, "向": word0(q, 1), "图": chart}, {"号": -1, "向": word0(q, -1), "图": chart}],
+                        "合起来": K.RES_JOIN[1], "方向": 0}
+            if st in (2, -2):    # 单张
+                return {"看法": [{"号": st // 2, "向": word0(q, st), "图": chart}], "合起来": K.RES_JOIN[2], "方向": st // 2}
+            return {"看法": [{"号": 0, "向": K.RES_NONE, "图": chart}], "合起来": K.RES_JOIN[3], "方向": 0}
+        outs, miss = [], []
+        for combo in itertools.product((1, -1, 0, 2, -2, None), repeat=len(qs)):
+            so0 = B0.so_line({q: grp0(q, st) for q, st in zip(qs, combo)})
+            outs.append(so0)
+            miss += [q for q, st in zip(qs, combo) if st in (1, -1, 0) and q not in so0["字"]]
+        check_so("共振总表", outs)
+        check(not miss, f"共振总表「对现在」说短时漏了共振或打架的事：{sorted(set(miss))}")
         d3 = r3["明细"]
         check(";".join(x for x in d3["衰退"] if x < "2026") == REC_FROZEN, "图三 历史衰退日期变了，要人工核对数据源")
         check(";".join(x for x in d3["倒挂"][str(K.INV_GAP)]["事件"] if x < "2026") == INV_FROZEN, "图三 历史倒挂日期变了")
@@ -546,7 +614,7 @@ def run(today=None, skip=()):
         for t in TOPICS:
             CUR[0] = t["键"]
             shown = json.dumps(json.loads((ROOT / "results" / f"{t['键']}.json").read_text())["显示"], ensure_ascii=False)
-            hit = re.findall(r"图[一二三四五六七八九十0-9]|第[一二三四五六七八九十0-9、]+张图", shown + t["名"] + t["目录"])
+            hit = re.findall(NUM_RE, shown + t["名"] + t["目录"])
             check(not hit, f"{t['目录'] or t['名']} 给用户看的字里还有编号「{'、'.join(sorted(set(hit)))}」，用题目名")
         CUR[0] = "board3"
         import board3 as B3
@@ -555,6 +623,9 @@ def run(today=None, skip=()):
             check("已报警" in so["字"] and so["色"] == "顶", f"图三{pg}：报警响了，「对现在」却没跟着变")
             calm = B3.so_line([{"名": "x", "报警": False}], "过热", "x", pg)
             check("已报警" not in calm["字"] and calm["色"] == "平", f"图三{pg}：没报警，「对现在」却写了报警")
+        sig3n = [s["名"] for s in g4["信号"]]
+        check_so("景气与衰退", [B3.so_line([{"名": n, "报警": b} for n, b in zip(sig3n, ck)], c["名"], (B3.stage_view(c), B3.stage_view(c, True)), pg)
+                            for ck in itertools.product((True, False), repeat=len(sig3n)) for c in g4["阶段"] for pg in ("景气", "衰退")])
         CUR[0] = "board2"
         import board2 as B2
         fake = [{"名": "利率曲线", "报警": True}, {"名": "失业率预警", "报警": False}]
@@ -562,6 +633,9 @@ def run(today=None, skip=()):
         check("已报警" in so["字"] and so["色"] == "顶", "报警响了，「对现在」却没跟着变")
         calm = B2.so_line([{"名": "x", "报警": False}], g3["行"], 1.0)
         check("已报警" not in calm["字"] and calm["色"] == "平", "没报警，「对现在」却写了报警")
+        sig2n = [s["名"] for s in g3["信号"]]
+        check_so("利率周期", [B2.so_line([{"名": n, "报警": b} for n, b in zip(sig2n, ck)], g3["行"], cv)
+                          for ck in itertools.product((True, False), repeat=len(sig2n)) for cv in (-0.5, 1.0)])
     # 13 报警卡片的走势图：每个点都用另一段程序从原始数据重算一遍对上；图里画的点数和数据一样多
     with part('board2'):
         dgs, pol, sahm = parse("dgs10"), sorted(parse("target") + parse("target_hi")), parse("sahm")

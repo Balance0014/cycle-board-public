@@ -349,16 +349,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return "\(up) · 最新数据 \(utcDate(raw).map(cn) ?? raw)"
     }
 
-    // 长结论按标点折成几行，菜单不被撑得太宽
+    // 长句按标点折成几行，菜单不被撑得太宽。12-03 加：橙色提示一行 70 多字把菜单撑到半个屏幕宽（原来只有报警结论折行），
+    // 现在第一层每一行都折；一段里没有标点、自己就超宽的硬折
     private func wrap(_ s: String, width: Int = 28) -> [String] {
         var lines: [String] = [], cur = "", clause = ""
         func flush() {
             if !cur.isEmpty && cur.count + clause.count > width { lines.append(cur); cur = "" }
             cur += clause; clause = ""
+            while cur.count > width { lines.append(String(cur.prefix(width))); cur = String(cur.dropFirst(width)) }
         }
         for ch in s {
             clause.append(ch)
-            if "；。，".contains(ch) { flush() }
+            if "；。，：、）".contains(ch) { flush() }
         }
         flush()
         if !cur.isEmpty { lines.append(cur) }
@@ -482,6 +484,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return mi
     }
 
+    // 一句话折成几行加进菜单，接着的行缩进，看得出是同一条
+    private func addWrapped(_ menu: NSMenu, _ s: String, color: NSColor) {
+        for (i, part) in wrap(s).enumerated() { menu.addItem(textItem(i == 0 ? part : "   " + part, color: color)) }
+    }
+
     private func textItem(_ s: String, color: NSColor) -> NSMenuItem {
         let mi = NSMenuItem(title: s, action: nil, keyEquivalent: "")
         mi.attributedTitle = NSAttributedString(string: s, attributes: [.foregroundColor: color, .font: NSFont.menuFont(ofSize: 0)])
@@ -558,8 +565,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let h = health()
         let color: NSColor = h.level == 2 ? .systemRed : (h.level == 1 ? .systemOrange : .secondaryLabelColor)
-        for line in h.lines { menu.addItem(textItem(line, color: color)) }
-        if syncNote.contains("失败") { menu.addItem(textItem("⚠︎ \(syncNote)", color: .systemOrange)) }   // 同步正常不写
+        for line in h.lines { addWrapped(menu, line, color: color) }
+        if syncNote.contains("失败") { addWrapped(menu, "⚠︎ \(syncNote)", color: .systemOrange) }   // 同步正常不写
         for a in h.signals {   // 报警：橙色一行说什么响了，下面直接写结论
             menu.addItem(textItem("● \(a.title)", color: .systemOrange))
             for line in wrap(a.text) { menu.addItem(textItem("   \(line)", color: .labelColor)) }

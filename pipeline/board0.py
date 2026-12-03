@@ -192,19 +192,27 @@ NAMES = {"美股": "美股 · 接下来一年", "衰退": "衰退 · 接下来�
 def so_line(groups):
     """对现在：先说共振、再说打架、再说单张，最后列说不准的。"""
     parts, none = [], []
+    res, fight, one = [], [], []
     for q, g in groups.items():
         dirs = [o for o in g["看法"] if o["号"]]
         if g["合起来"] == K.RES_JOIN[0]:
             parts.append((0, f"{q}{dirs[0]['向']}（{len(dirs)} 张图都这么说）"))
+            res.append(f"{q}{dirs[0]['向']}")
         elif g["合起来"] == K.RES_JOIN[1]:
             parts.append((1, f"{q}：图和图打架"))
+            fight.append(q)
         elif g["合起来"] == K.RES_JOIN[2]:
             parts.append((2, f"{q}{dirs[0]['向']}（只有{dirs[0]['图']}）"))
+            one.append(f"{q}{dirs[0]['向']}")
         else:
             none.append(q)
-    text = "；".join(t for _, t in sorted(parts, key=lambda x: x[0]))
-    if none:
-        text += ("；" if text else "") + "、".join(none) + "说不准"
+    tail = ["、".join(none) + "说不准"] if none else []
+    full = [t for _, t in sorted(parts, key=lambda x: x[0])] + tail
+    # 放不下时（报警一多就会）：同一类合成一句，不写哪张图（下面表里有）；还放不下就不列说不准的。
+    # 不用「多图一致」：里面有「图一」，撞了不编号的规矩（12-03 实跑查出）
+    short = ((["、".join(res) + "（多图共振）"] if res else []) + (["、".join(fight) + "：图和图打架"] if fight else [])
+             + (["、".join(one) + ("（各只 1 张图）" if len(one) > 1 else "（只 1 张图）")] if one else []))
+    text = K.fit("对现在：" + "；".join(full), "对现在：" + "；".join(short + tail), "对现在：" + "；".join(short or tail))[4:]
     hot = any(g["合起来"] == K.RES_JOIN[1] for g in groups.values()) or any(
         g["合起来"] == K.RES_JOIN[0] and g["方向"] > 0 and q == "衰退" for q, g in groups.items())
     return {"字": "对现在：" + text, "色": "顶" if hot else "平",

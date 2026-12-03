@@ -107,7 +107,8 @@ def main():
         fails = acceptance.run(skip=set(broken))
         for key, msg in fails:
             if key and key not in broken:
-                broken[key] = "验收不过：" + msg[:30]
+                head = msg.split("：")[0]   # 12-03：原来截前 30 字，菜单里写成「…太长（最多 50 字）：对现在：比特币看涨」半句话
+                broken[key] = "验收不过：" + (head if 6 <= len(head) <= 30 else msg[:24])
                 print(f"⚠︎ {BY_KEY[key]['名']} 验收不过，回到上一版：{msg}")
         new = set(broken) - before
         if not new:

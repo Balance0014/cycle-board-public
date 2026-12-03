@@ -198,7 +198,8 @@ def so_line(signals, stage, view, page):
     if page == "衰退":
         return {"字": "对现在：两个衰退报警都没响，这张表先不用看", "色": "平",
                 "依据": "两个报警在「现在在景气哪个阶段」那张图上，各按自己的公布频率更新"}
-    return {"字": f"对现在：处在{stage}阶段；历史上这个阶段{view}",
+    views = view if isinstance(view, (list, tuple)) else (view,)   # 长短两种说法，太长用短的
+    return {"字": K.fit(*(f"对现在：处在{stage}阶段；历史上这个阶段{v}" for v in views)),
             "色": "平", "依据": f"现在在「{stage}」阶段；每个阶段之后 1 年，标普、黄金、原油更高的概率和平时比"}
 
 
@@ -326,10 +327,10 @@ def build():
     how = K.legend(["发生概率", "平时", "有用", "有点用", "跟平时一样", "报警信号"])
     how_cycle = K.legend(list(K.STAGE_NAMES) + ["平时", "有用", "有点用", "跟平时一样", "报警信号"])
     display = {
-        "景气": {"标题": "景气与衰退", "对现在": so_line(signals, ph, stage_view(now_cell), "景气"), "现在": now, "阶段说明": clock_head, "阶段": cells,
+        "景气": {"标题": "景气与衰退", "对现在": so_line(signals, ph, (stage_view(now_cell), stage_view(now_cell, True)), "景气"), "现在": now, "阶段说明": clock_head, "阶段": cells,
                  "总表句": stage_line, "信号": signals, "怎么读": how_cycle,
                  "历史更新": K.HIST_YEARLY},
-        "衰退": {"标题": "衰退信号准不准", "对现在": so_line(signals, ph, stage_view(now_cell), "衰退"), "一句话": rule,
+        "衰退": {"标题": "衰退信号准不准", "对现在": so_line(signals, ph, (stage_view(now_cell), stage_view(now_cell, True)), "衰退"), "一句话": rule,
                  "表头": ["信号出现后，历史上", "发生概率", "平时", "有没有用"],
                  "表头依据": "每一行：这个信号出现后，历史上真的发生的比例（发生概率）；和平时（不看信号）的比例对照，看是不是明显更常发生",
                  "行": rows, "怎么读": how, "历史更新": K.HIST_YEARLY},

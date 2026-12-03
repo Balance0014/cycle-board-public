@@ -203,6 +203,50 @@ def big_month_linkage(nq: Series, other: Series, start: dt.date):
 
 
 # ── 组装看板显示内容 ────────────────────────────────────────────
+def so_main_line(today, checks, marks):
+    """总表「对现在」：今年、明年两列的结论 + 比特币时间线。放不下（最多 K.SO_MAX 字）就去掉「快过完了」、比特币那句说短。"""
+    cy_, ny_ = K.cycle_year(today.year), K.cycle_year(today.year + 1)
+    yr = f"今年{K.YEAR_PLAIN[cy_]}" if checks[cy_] else ""
+    nx = [f"明年{K.YEAR_PLAIN[ny_]}"] if checks[ny_] else []
+    late = "，快过完了" if today.month >= 10 else ""
+    inside = next((m for m in marks if m[1] <= today <= m[2]), None)
+    ahead = next((m for m in marks if today < m[1]), None)
+    btc = ("", "")
+    if inside:
+        act = {"大底": "在找大底", "减半": "在减半前后", "破前高": "该破前高了", "见顶": "在见顶"}[inside[0]]
+        btc = (f"比特币按规律{act}（到 {K.fmt_ym(inside[2])}）", f"比特币{act}（到 {K.fmt_ym(inside[2])}）")
+    elif ahead:
+        rng = K.fmt_ym_range(ahead[1], ahead[2])
+        btc = (f"比特币下一个时间点是{ahead[0]}，约 {rng}", f"比特币下一步{ahead[0]}（{rng}）")
+
+    def say(late_, b):
+        parts = ([yr + late_] if yr else []) + nx + ([b] if b else [])
+        return ("对现在：" + "；".join(parts)) if parts else "对现在：规律都待复核，先别按图操作"
+    return K.fit(say(late, btc[0]), say("", btc[0]), say("", btc[1]))
+
+
+def so_next_line(qrows, when):
+    """按季度那张图的「对现在」：最稳的季度、哪些品种哪个季度容易跌、低点多在 1–2 月的品种。
+    放不下（最多 K.SO_MAX 字）就按季度合并、再不写品种名，最后只留最稳的季度（品种都在下面表里）。"""
+    qn = ["一", "二", "三", "四"]
+    ups = [[r["名称"] for r in qrows if r["格子"][q]["字"] == "涨"] for q in range(4)]
+    best = max(range(4), key=lambda q: len(ups[q]))
+    downs = [(r["名称"], q) for r in qrows for q in range(4) if "跌" in r["格子"][q]["字"]]
+    dq = sorted({q for _, q in downs})
+    low = [r["名称"] for r in qrows if r["低点"]["上板"]]
+    top = [f"{when}{qn[best]}季度最稳（{'、'.join(ups[best])}{'都' if len(ups[best]) > 1 else ''}是涨）"] if ups[best] else []
+    top_s = [f"{when}{qn[best]}季度最稳"] if ups[best] else []
+    each = [f"{n}{qn[q]}季度容易跌" for n, q in downs]
+    by_q = [f"{'、'.join(n for n, q2 in downs if q2 == q)}{qn[q]}季度容易跌" for q in dq]
+    dn_s = [f"{'、'.join(qn[q] for q in dq)}季度有品种容易跌"] if downs else []
+    lw = [f"{'、'.join(low)}低点多在 1–2 月"] if low else []
+
+    def say(parts):
+        return "对现在：" + "；".join(parts) if parts else "对现在：各季度都说不准，没有明显规律"
+    return K.fit(say(top + each + lw), say(top + by_q + lw), say(top_s + by_q + lw), say(top_s + dn_s + lw),
+                 say(top_s + dn_s), say(top_s or dn_s or lw))
+
+
 def build():
     nq = Series(parse("nasdaq"))
     sp = Series(parse("sp500_monthly"), monthly=True)
@@ -372,21 +416,8 @@ def build():
     trust = "可信度：美股＞比特币＞以太坊；只信方向，不信价位"
 
     # 对现在：按今年、明年两列的结论和比特币时间线，自动写一句大白话（2026-11-18：不被解释也能看懂）
-    cy_, ny_ = K.cycle_year(today.year), K.cycle_year(today.year + 1)
-    parts = []
-    if checks[cy_]:
-        parts.append(f"今年{K.YEAR_PLAIN[cy_]}" + ("，快过完了" if today.month >= 10 else ""))
-    if checks[ny_]:
-        parts.append(f"明年{K.YEAR_PLAIN[ny_]}")
     marks = [("大底", b_lo, b_hi), ("减半", h_est, h_est), ("破前高", k_lo, k_hi), ("见顶", t_lo, t_hi)]
-    inside = next((m for m in marks if m[1] <= today <= m[2]), None)
-    ahead = next((m for m in marks if today < m[1]), None)
-    if inside:
-        act = {"大底": "在找大底", "减半": "在减半前后", "破前高": "该破前高了", "见顶": "在见顶"}[inside[0]]
-        parts.append(f"比特币按规律{act}（到 {K.fmt_ym(inside[2])}）")
-    elif ahead:
-        parts.append(f"比特币下一个时间点是{ahead[0]}，约 {K.fmt_ym_range(ahead[1], ahead[2])}")
-    so_main = {"字": ("对现在：" + "；".join(parts)) if parts else "对现在：规律都待复核，先别按图操作",
+    so_main = {"字": so_main_line(today, checks, marks),
                "依据": "由今年、明年两列的结论和比特币时间线自动写出；每一格的依据，鼠标停在格子上看"}
 
     # 第二张图：明年（或今年）按季度
@@ -425,16 +456,7 @@ def build():
     low = ({"字": "全年低点在 1–2 月：" + "、".join(lows_ok), "判断": "有用", "依据": low_why} if lows_ok else
            {"字": "全年低点在哪几个月：跟平时一样", "判断": "跟平时一样", "依据": "没有哪个品种比别的年份明显更常在 1–2 月见低点"})
     when = "明年" if target > today.year else "今年"
-    qn = ["一", "二", "三", "四"]
-    ups = [[r["名称"] for r in qrows if r["格子"][q]["字"] == "涨"] for q in range(4)]
-    best = max(range(4), key=lambda q: len(ups[q]))
-    parts = []
-    if ups[best]:
-        parts.append(f"{when}{qn[best]}季度最稳（{'、'.join(ups[best])}{'都' if len(ups[best]) > 1 else ''}是涨）")
-    parts += [f"{r['名称']}{qn[q]}季度容易跌" for r in qrows for q in range(4) if "跌" in r["格子"][q]["字"]]
-    if lows_ok:
-        parts.append(f"{'、'.join(r['名称'] for r in qrows if r['低点']['上板'])}低点多在 1–2 月")
-    so_next = {"字": "对现在：" + "；".join(parts) if parts else "对现在：各季度都说不准，没有明显规律",
+    so_next = {"字": so_next_line(qrows, when),
                "依据": "由下面各季度的格子和低点规律自动写出：「最稳」＝写着「涨」的品种最多的季度"}
     board2 = {"标题": f"{target} 年怎么走", "对现在": so_next, "周期": K.CYCLE_NAMES[tc], "行": qrows, "低点": low, "风险": risks,
               "怎么读": K.legend(["几/几", "涨", "偏涨", "不稳", "偏跌", "跌", "平时", "有用", "要防"]),
