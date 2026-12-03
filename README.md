@@ -6,6 +6,8 @@ This is a working Bitcoin and economic cycle dashboard for people who track macr
 
 Public maintainer identity: [Balance0014](https://github.com/Balance0014) · [X](https://x.com/balance0014)
 
+Prefer to ask in plain words? With the [crypto research skills](https://github.com/Balance0014/crypto-research-skills), Claude Code and other AI agents read this board's published data and tell you where the Bitcoin cycle stands, with sources.
+
 ## Not investment advice
 
 "Up", "down", and "useful" only describe how often something happened in a historical sample. They are not a promise of future returns and not a recommendation to buy or sell. Samples change, indexes are revised, and some series are short. Do not trade on this.
