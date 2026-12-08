@@ -319,7 +319,7 @@ def build():
         w = judge(key, rs, m)
         rows.append({"名": name, "之后": f"{m['k']}/{m['n']}", "比例": f"{m['k'] / m['n'] * 100:.0f}%",
                      "平时": f"{m['平时'] * 100:.0f}%", "判断": w,
-                     "色": dict(zip(K.VERDICT_WORDS, ("蓝", "浅蓝", "平")))[w], "依据": why + why_word(key)})
+                     "色": dict(zip(K.VERDICT_WORDS, ("蓝", "浅蓝", "平")))[w], "依据": K.tip(why, why_word(key))})
     already = "都" if A["已在衰退"] == A["n"] else "多半"
     rule = {"字": f"历史规律：倒挂能提前预告衰退，但会落空；活动指数报警很准，可报警时衰退{already}已经开始",
             "依据": f"倒挂 {I['k']}/{I['n']} 次 2 年内衰退；活动指数报警 {A['k']}/{A['n']} 次对，其中 {A['已在衰退']} 次衰退已经开始"}

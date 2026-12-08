@@ -225,7 +225,9 @@ def b3_stage():
 
 
 def build():
-    today = dt.date.today()
+    # 「明年」按四年周期那页自己的日子（数据截至）算，不按机器日历：2026-12-09 日期预演查出，元旦白天那一班
+    # 比特币数据还停在 12 月 31 日，四年周期写「明年＝27 年」，总表按日历却写成「28 年」，同一天两页说的明年不是同一年
+    today = dt.date.fromisoformat(load("board1")["数据截至"])
     ops = opinions(today)
     groups = {}
     for q, g in ops.items():

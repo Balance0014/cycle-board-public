@@ -186,7 +186,7 @@ def build():
     for key, name, m, runs, why in spec:
         w = judge(key, runs, m)
         rows.append({"名": name, "之后": f"{m['k']}/{m['n']}", "比例": f"{m['k'] / m['n'] * 100:.0f}%",
-                     "平时": f"{m['平时'] * 100:.0f}%", "判断": w, "色": COLORS[w], "依据": why + tail(key)})
+                     "平时": f"{m['平时'] * 100:.0f}%", "判断": w, "色": COLORS[w], "依据": K.tip(why, tail(key))})
 
     # ── 金价跌超两成的几轮（用全部月份，含今年，看现在在哪）──
     eps = S.bear_episodes(K.GOLD_BEAR, S.all)

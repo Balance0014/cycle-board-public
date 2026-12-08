@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FAILS = []
 NUM_RE = r"图[一二三四五六七八九十0-9]|第[一二三四五六七八九十0-9、]+张图"   # 给用户看的字里不编「图一、第二张图」这种号（2026-11-19）
 SO_MAX, READ_MAX = K.SO_MAX, 30   # 「对现在」一句、「怎么读」每条最多几个字（2026-11-19：要直接结论，不写长段；SO_MAX 在 defs 一处）
-TIP_MAX = 60                 # 悬停说明每条最多几个字，2026-11-19：要直接结论
+TIP_MAX = K.TIP_MAX          # 悬停说明每条最多几个字（2026-11-19：要直接结论；在 defs 一处）
 # 图三：11-18 两套独立程序各算一遍对上的历史事件（衰退、倒挂），之后不许变
 REC_FROZEN = ("1854-12~1854-12;1857-07~1858-12;1860-11~1861-06;1865-05~1867-12;1869-07~1870-12;1873-11~1879-03;"
               "1882-04~1885-05;1887-04~1888-04;1890-08~1891-05;1893-02~1894-06;1896-01~1897-06;1899-07~1900-12;"
@@ -74,6 +74,33 @@ def check_so(label, outs):
     check(txt and not bad, f"{label}「对现在」{len(txt)} 种情况里 {len(bad)} 种太长（最多 {SO_MAX} 字），如 {len(bad[0]) if bad else 0} 字：{bad[0] if bad else ''}")
     num = [x for x in txt if re.search(NUM_RE, x)]   # 12-03 实跑查出：说短时写的「多图一致」里有「图一」
     check(not num, f"{label}「对现在」{len(num)} 种情况里有编号字样，如：{num[0] if num else ''}")
+
+
+def want_years(s, asof):
+    """四年周期按年统计应该有哪些年：数据起点的下一年起，到「数据截至」的上一年为止，且这条数据要有那一年年底的数
+    （按月的要有下一年 1 月，和 board1.year_return 同一个口径）。"""
+    done = s.last.year - 1 if s.monthly or s.last < K.D(s.last.year, 12, 31) else s.last.year
+    return [y for y in range(s.first.year + 1, min(asof.year, done + 1))]
+
+
+def rule_rows(x):
+    """规律表的行：有判断词（有用 / 有点用 / 跟平时一样）和悬停说明的。"""
+    if isinstance(x, dict):
+        if x.get("判断") in K.VERDICT_WORDS and isinstance(x.get("依据"), str) and "名" in x:
+            yield x
+        for v in x.values():
+            yield from rule_rows(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from rule_rows(v)
+
+
+def same_pct(shown: str, stored: float) -> bool:
+    """图上的「34%」和明细里存的比例（四舍五入到 4 位小数）是不是同一个数。
+    2026-12-09 日期预演查出：平时＝0.33496 图上写 33%，明细存成 0.335 再算成 34%，两次四舍五入对不上，原油整页被退回；
+    这种正好落在半个百分点上的数，换年更新历史统计时随时会碰到。存的数本身最多差 0.00005，所以容差是半个点加这一点。"""
+    m = re.fullmatch(r"(-?\d+)%", shown)
+    return bool(m) and abs(int(m[1]) - stored * 100) <= 0.5 + 0.005 + 1e-9
 
 
 def check_word(label, k, n, base, word):
@@ -201,10 +228,14 @@ def run(today=None, skip=()):
     # 3 样本是否穷尽：按数据起点应有的轮数
     with part('board1'):
         st = res["明细"]["周期年统计"]
+        # 算到哪一年：四年周期那页自己的日子（数据截至）的上一年，且这条数据要有那一年年底的数
+        # （按月的要有下一年 1 月）。2026-12-09 日期预演查出：原来按机器日历，元旦一过就要求有去年一整年，
+        # 可席勒表要到 1 月中下旬才贴 1 月、比特币日价元旦白天还停在 12 月 31 日，四年周期连着几天被退回、菜单变红。
+        # 新鲜度另有 fetch.MAX_AGE 管，这里只查中间有没有漏年份。
+        asof = dt.date.fromisoformat(res["显示"]["数据截至"])
         for name, s in (("标普", sp), ("纳指", nq), ("比特币", btc), ("以太坊", eth)):
             for c in range(4):
-                want = len([y for y in range(s.first.year + 1, today.year) if K.cycle_year(y) == c
-                            and (not s.monthly or y > s.first.year)])
+                want = len([y for y in want_years(s, asof) if K.cycle_year(y) == c])
                 check(st[name][str(c)]["n"] == want, f"{name}{K.CYCLE_NAMES[c]} 样本 {st[name][str(c)]['n']} 轮，应为 {want} 轮")
 
     # 6 下次减半推算的自检
@@ -265,7 +296,7 @@ def run(today=None, skip=()):
         for key, row in zip(r3["明细"]["行键"], g5["行"]):
             k, n = map(int, row["之后"].split("/"))
             check_word(f"图三「{row['名']}」", k, n, j3[key]["平时"], row["判断"])
-            check(row["判断"] == j3[key]["判断"] and row["平时"] == f"{j3[key]['平时'] * 100:.0f}%",
+            check(row["判断"] == j3[key]["判断"] and same_pct(row["平时"], j3[key]['平时']),
                   f"图三「{row['名']}」图上的词或平时和明细对不上")
         for c in g4["阶段"]:
             for a_ in K.STAGE_ASSETS:
@@ -273,7 +304,7 @@ def run(today=None, skip=()):
                 check_word(f"图三 {c['名']}阶段 {a_}", j["k"], j["n"], j["平时"], j["判断"])
                 check(c[f"{a_}次数"] == f"{j['k']}/{j['n']}" and c[f"{a_}判断"] == j["判断"],
                       f"图三 {c['名']}阶段 {a_} 次数或判断词和明细对不上")
-                check(c[a_] == f"{j['k'] / j['n'] * 100:.0f}%" and c[f"{a_}平时"] == f"{j['平时'] * 100:.0f}%",
+                check(c[a_] == f"{j['k'] / j['n'] * 100:.0f}%" and same_pct(c[f"{a_}平时"], j['平时']),
                       f"图三 {c['名']}阶段 {a_} 的比例或平时和明细对不上")
         check([c["名"] for c in g4["阶段"]] == list(K.STAGE_NAMES), "图三 四个阶段的名字和词表对不上")
         check(all(len([a_ for a_ in K.STAGE_ASSETS if f"{a_}次数" in c]) == 3 for c in g4["阶段"]), "图三 有阶段缺了标普、黄金、原油之一")
@@ -287,7 +318,7 @@ def run(today=None, skip=()):
         for key, row in zip(r4["明细"]["行键"], g7["行"]):
             k, n = map(int, row["之后"].split("/"))
             check_word(f"图四「{row['名']}」", k, n, j4[key]["平时"], row["判断"])
-            check(row["判断"] == j4[key]["判断"] and row["平时"] == f"{j4[key]['平时'] * 100:.0f}%",
+            check(row["判断"] == j4[key]["判断"] and same_pct(row["平时"], j4[key]['平时']),
                   f"图四「{row['名']}」图上的词或平时和明细对不上")
         clock = res["明细"]["加密时钟"]["比特币"]
         check(r4["明细"]["周期顶"] == clock["周期顶"] and r4["明细"]["周期底"] == clock["周期底"], "图四的周期顶底和图一的不是同一套")
@@ -308,7 +339,7 @@ def run(today=None, skip=()):
         for key, row in zip(r5["明细"]["行键"], g9["行"]):
             k, n = map(int, row["之后"].split("/"))
             check_word(f"图五「{row['名']}」", k, n, j5[key]["平时"], row["判断"])
-            check(row["判断"] == j5[key]["判断"] and row["平时"] == f"{j5[key]['平时'] * 100:.0f}%",
+            check(row["判断"] == j5[key]["判断"] and same_pct(row["平时"], j5[key]['平时']),
                   f"图五「{row['名']}」图上的词或平时和明细对不上")
         check(";".join(b["跌破"] for b in r5["明细"]["跌两成"][str(K.GOLD_BEAR)] if b["跌破"] < "2026") == GOLD_BEAR_FROZEN,
               "图五 历史上金价跌超两成的月份变了，要人工核对数据源")
@@ -340,7 +371,7 @@ def run(today=None, skip=()):
         for key, row in zip(r6["明细"]["行键"], g12["行"]):
             k, n = map(int, row["之后"].split("/"))
             check_word(f"图六「{row['名']}」", k, n, j6[key]["平时"], row["判断"])
-            check(row["判断"] == j6[key]["判断"] and row["平时"] == f"{j6[key]['平时'] * 100:.0f}%",
+            check(row["判断"] == j6[key]["判断"] and same_pct(row["平时"], j6[key]['平时']),
                   f"图六「{row['名']}」图上的词或平时和明细对不上")
         check(";".join(x for x in r6["明细"]["涨超五成"][str(K.OIL_SHOCK)] if x < "2026") == OIL_SHOCK_FROZEN,
               "图六 历史上油价涨超五成的月份变了，要人工核对数据源")
@@ -383,7 +414,7 @@ def run(today=None, skip=()):
         for key, row in zip(r7["明细"]["行键"], g13["行"]):
             k, n = map(int, row["之后"].split("/"))
             check_word(f"金融状况「{row['名']}」", k, n, j7[key]["平时"], row["判断"])
-            check(row["判断"] == j7[key]["判断"] and row["平时"] == f"{j7[key]['平时'] * 100:.0f}%",
+            check(row["判断"] == j7[key]["判断"] and same_pct(row["平时"], j7[key]['平时']),
                   f"金融状况「{row['名']}」图上的词或平时和明细对不上")
         baa7, gs7 = dict(parse("baa")), dict(parse("gs10"))
         spr7 = {d: baa7[d] - gs7[d] for d in baa7 if d in gs7}
@@ -562,6 +593,11 @@ def run(today=None, skip=()):
             for tip in tips(json.loads((ROOT / "results" / f"{t['键']}.json").read_text())["显示"]):
                 n_tips += 1
                 check(len(tip) <= TIP_MAX, f"{t['名']} 的悬停说明太长（{len(tip)} 字，最多 {TIP_MAX}）：{tip[:20]}…")
+            # 规律表每一行：换成最长的「为什么只算有点用」也放得下（数据一变判断词就可能变，2026-12-09 日期预演查出）
+            for row in rule_rows(json.loads((ROOT / "results" / f"{t['键']}.json").read_text())["显示"]):
+                why = re.sub(r"(。[^。]*|，)只算有点用$", "", row["依据"])
+                worst = K.tip(why, "。" + "长" * 30 + "只算有点用")
+                check(len(worst) <= TIP_MAX, f"{t['名']}「{row['名'][:12]}」的说明配上「只算有点用」会超 {TIP_MAX} 字：{why[:20]}…")
         CUR[0] = None
         check(n_tips >= 100, f"只找到 {n_tips} 条悬停说明，应该至少 100 条，查的地方可能错了")
         # 置顶项目（XEN）守同一套字数（2026-11-19「xen 让他自己优化语言表达」）；它的词不是周期模型的，不查词表

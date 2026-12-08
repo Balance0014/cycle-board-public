@@ -284,7 +284,7 @@ def build():
     names = {"标普12": "1 年后标普更高", "纳指12": "1 年后纳指更高", "三年内衰退": "3 年内开始衰退", "曲线正一年不衰退": "曲线为正时\n1 年内不衰退"}
     colors = dict(zip(K.VERDICT_WORDS, ("蓝", "浅蓝", "平")))
     rows = [{"名": names[key], "之后": f"{J[key]['k']}/{J[key]['n']}", "比例": f"{J[key]['k'] / J[key]['n'] * 100:.0f}%",
-             "平时": J[key]["平时"], "判断": J[key]["判断"], "色": colors[J[key]["判断"]], "依据": why[key] + tail(key)}
+             "平时": J[key]["平时"], "判断": J[key]["判断"], "色": colors[J[key]["判断"]], "依据": K.tip(why[key], tail(key))}
             for key in names]
     n_h = sum(1 for e in events if e["类"] == "H")
     head_why = (f"第一次加息＝降息停下后，利率比最低点高出 {K.RATE_TH_TARGET} 点；"

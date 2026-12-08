@@ -21,6 +21,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch  # noqa: E402
 from fetch import coinbase_close, parse, short_reason, treasury_rates  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,8 +53,13 @@ def check_crypto(asset, product, first_year):
     today = dt.date.today()
     rows, ok = {}, True
     prev = None
+    # 只核币量已经贴出来的年末：2026-12-09 日期预演查出，元旦白天币量还没贴 12 月 31 日，原来记成「缺数据」＝核了对不上，菜单报红。
+    # 中间真缺的年末（币量后面的日子都有了）照样报
+    last = max(cm) if cm else None
     for y in range(first_year, today.year):
         d = dt.date(y, 12, 31)
+        if last is None or last < d:
+            continue
         a, b = cm.get(d), coinbase_close(product, d)
         if b is None:
             raise RuntimeError(f"Coinbase 这次没给 {d} 的收盘价")
@@ -78,8 +84,20 @@ def _treasury():
     """财政部近两年每日利率，一次运行只下载一次。"""
     if not _TRE:
         today = dt.date.today()
+        got = {}
         for y in (today.year - 1, today.year):
-            for c, rows in treasury_rates(y).items():
+            try:
+                rows_y = treasury_rates(y)
+            except fetch.DownloadError as e:
+                # 新年头几天财政部还没有当年的存档文件（第一个交易日的数贴出来才有）：只用去年的，不算没核成。
+                # 2026-12-09 日期预演查出：原来元旦到第一个交易日后一天，十年期利率核对每班都报「没核成：网站报错 404」。
+                # 只放过 1 月上半月、只放过 404，别的时候或别的错照样报
+                if y == today.year and today.month == 1 and today.day <= 15 and "404" in str(e) and got:
+                    continue
+                raise
+            got[y] = rows_y
+        for rows_y in got.values():
+            for c, rows in rows_y.items():
                 _TRE.setdefault(c, {}).update(rows)
     return _TRE
 

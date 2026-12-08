@@ -316,6 +316,91 @@ def main():
     r = crosscheck.check_sp()
     case("标普核对：更早的整月对不上 2% 要报", r["通过"] is False, json.dumps(r, ensure_ascii=False))
 
+    # 10 日期上的坎（2026-12-09 日期预演查出，每条一正一反）
+    import importlib
+    import acceptance
+    import board0
+    import board1
+    import defs as K
+    crosscheck = importlib.reload(crosscheck)
+
+    def on(day):
+        """假的「今天」：只换模块里 dt.date.today()，别的照旧。"""
+        class FD(dt.date):
+            @classmethod
+            def today(cls):
+                return cls(day.year, day.month, day.day)
+        return type("dt", (), {"date": FD, "timedelta": dt.timedelta, "datetime": dt.datetime, "timezone": dt.timezone})
+
+    # 10a 四年周期样本数：按「数据截至」和每条数据自己有没有年底的数，不按机器日历
+    def ser(rows, monthly):
+        return board1.Series(rows, monthly=monthly)
+    sp_dec = ser([(dt.date(y, m, 1), 1.0) for y in range(2000, 2027) for m in range(1, 13)], True)   # 席勒表还没贴 1 月
+    sp_jan = ser([(dt.date(y, m, 1), 1.0) for y in range(2000, 2027) for m in range(1, 13)] + [(dt.date(2027, 1, 1), 1.0)], True)
+    case("样本数：元旦后席勒表还没贴 1 月，不要求去年一整年（原来连着几天退回四年周期）",
+         acceptance.want_years(sp_dec, dt.date(2027, 1, 4))[-1] == 2025)
+    case("样本数：1 月数一贴出来，去年这一年就要算进来，漏了照样拦",
+         acceptance.want_years(sp_jan, dt.date(2027, 1, 20))[-1] == 2026
+         and acceptance.want_years(ser([(dt.date(2015, 1, 1) + dt.timedelta(days=i), 1.0) for i in range(4383)], False),
+                                   dt.date(2027, 1, 1))[-1] == 2026)
+
+    # 10b 财政部当年存档：1 月上半月 404 只用去年的；别的月份、别的错照样报没核成
+    def tre(err):
+        def f(y, cols=("10 Yr", "3 Mo")):
+            if y == 2027:
+                raise fetch.DownloadError(err, "par-yield-curve-rates-2027.csv")
+            return {c: {dt.date(2026, 12, 30): 4.0} for c in cols}
+        return f
+
+    def try_tre(day, err):
+        crosscheck._TRE.clear()
+        crosscheck.dt, crosscheck.treasury_rates = on(day), tre(err)
+        try:
+            return crosscheck._treasury()
+        except fetch.DownloadError:
+            return None
+    case("财政部：元旦后当年存档还没有（404），只用去年的，不报没核成", bool(try_tre(dt.date(2027, 1, 2), "网站报错 404")))
+    case("财政部：3 月当年存档 404、1 月连不上，照样报没核成",
+         try_tre(dt.date(2027, 3, 2), "网站报错 404") is None and try_tre(dt.date(2027, 1, 2), "网站连不上") is None)
+
+    # 10c 币价年末核对：币量还没贴 12 月 31 日就先不核；中间真缺的年末照样报
+    def cm(skip=None, last=dt.date(2026, 12, 30)):
+        days_ = [dt.date(2024, 12, 1) + dt.timedelta(days=i) for i in range((last - dt.date(2024, 12, 1)).days + 1)]
+        return lambda key, *a: [(x, 100.0) for x in days_ if x != skip]
+    crosscheck.dt, crosscheck.coinbase_close = on(dt.date(2027, 1, 1)), (lambda p, d: 100.0)
+    crosscheck.parse = cm()
+    r = crosscheck.check_crypto("btc", "BTC-USD", 2025)
+    case("币价年末：元旦币量还没贴 12 月 31 日，先不核、不报红", r["通过"] is True and "2026" not in r["明细"], json.dumps(r, ensure_ascii=False))
+    crosscheck.parse = cm(skip=dt.date(2025, 12, 31))
+    r = crosscheck.check_crypto("btc", "BTC-USD", 2025)
+    case("币价年末：中间的年末真缺了照样报", r["通过"] is False and r["明细"].get("2025") == "缺数据", json.dumps(r, ensure_ascii=False))
+
+    # 10d 图上的百分数和明细：两次四舍五入（0.33496 写 33%、存 0.335）不算对不上；真差一个点照样拦
+    case("百分数：0.335 图上写 33% 或 34% 都认", acceptance.same_pct("33%", 0.335) and acceptance.same_pct("34%", 0.335))
+    case("百分数：真对不上（0.335 写成 35%、32%）照样拦", not acceptance.same_pct("35%", 0.335) and not acceptance.same_pct("32%", 0.335))
+
+    # 10e 规律表悬停说明：变成「有点用」多出理由放不下，就换短说法；主句本身超了不替它截断（验收拦）
+    why50 = "长" * 50
+    t1 = K.tip(why50, "。换算法有一种不过，只算有点用")
+    case("悬停说明：变成有点用、理由放不下，自动换短说法", len(t1) <= K.TIP_MAX and t1.endswith("只算有点用"), t1)
+    case("悬停说明：主句自己就超字数，不偷偷截断（留给验收拦）", len(K.tip("长" * 61, "。成立不到 80%，只算有点用")) > K.TIP_MAX)
+
+    # 10f 共振总表的「明年」跟四年周期那页的日子走：元旦白天比特币还停在 12 月 31 日，就还是 27 年
+    real_load, real_out = board0.load, board0.OUT
+
+    def b0(asof):
+        board0.load = lambda k: dict(real_load(k), 数据截至=asof) if k == "board1" else real_load(k)
+        board0.OUT = Path(tempfile.mkdtemp(prefix="看板自测-")) / "board0.json"
+        TEMPS.append(board0.OUT.parent)
+        board0.dt = on(dt.date(2027, 1, 1))
+        try:
+            return json.dumps(board0.build(), ensure_ascii=False)
+        finally:
+            board0.load, board0.OUT, board0.dt = real_load, real_out, dt
+    a, b = b0("2026-12-31"), b0("2027-01-01")
+    case("总表明年：元旦白天四年周期还在 26 年，总表也说 27 年", "27年" in a and "28年" not in a)
+    case("总表明年：四年周期到了 27 年，总表跟着说 28 年", "28年" in b and "27年标普" not in b)
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 项通过" + (f"；不通过：{'、'.join(bad)}" if bad else ""))
     return 1 if bad else 0

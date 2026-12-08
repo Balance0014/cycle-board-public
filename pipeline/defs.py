@@ -341,6 +341,22 @@ def fit(*variants: str) -> str:
     return variants[-1]
 
 
+# 悬停说明每条最多几个字（2026-11-19：要直接结论）。出图和验收共用这一处。
+TIP_MAX = 60
+TIP_SHORT_TAIL = "，只算有点用"
+
+
+def tip(why: str, tail: str = "") -> str:
+    """规律表一行的悬停说明＝主句＋为什么只算有点用（tail）。放不下 TIP_MAX 字就只写「只算有点用」，再放不下只留主句
+    （「有点用」图上那一格本来就写着）。
+    2026-12-09 日期预演查出：数据一变、某条规律从「有用」变成「有点用」，比特币那行说明多出 15 字变成 63 字，
+    验收不过、整个题目退回上一版（和 2026-12-03「对现在」超字同一类）。验收把每一行配上最长的理由都拼一遍。"""
+    for v in (why + tail, why + (TIP_SHORT_TAIL if tail else ""), why):
+        if len(v) <= TIP_MAX:
+            return v
+    return why + tail
+
+
 RES_UP = {"资产": "看涨", "衰退": "风险高"}
 RES_DOWN = {"资产": "看跌", "衰退": "风险低"}
 RES_NONE = "说不准"
