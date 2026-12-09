@@ -24,6 +24,10 @@ IGNORE = {"数据截至", "最新数据", "起", "止", "现在", "信号", "对
 # 「总表句」＝现在处在哪个阶段（共振总表顶上那行），每月跟着数据变，和「现在」一样是实时状态；不放进来，每次换阶段或缺月
 # 都会挂「待复核」，没人维护时菜单就一直橙（11-24 查出）。历史统计、判断词照样要认可
 SHOWN = {"字", "数", "结论", "名", "标题", "周期", "之后", "平时", "判断"}   # 写进改动记录的字段（颜色、开关这类跟着字变，不重复记）
+# 还在进行的那一轮（带 "完": False 的一格：比特币这轮、黄金这轮、四年周期还没确认的大底）里的价位、日期、跌幅
+# 每创一次新低就变，是跟着行情走的实时数（币价有 Coinbase 第二来源核对），只比说法不比数字；
+# 这一轮结束（"完" 变 True、「未确认」变天数）或说法变了照样要认可（12-09 比特币一路创新低、同一处挂了 5 天查出）
+LIVE_NUM = re.compile(r"\d[\d,.]*")
 
 
 def cur_path(t):
@@ -34,18 +38,19 @@ def approved_path(t):
     return RES / "approved" / f"{t['键']}.json"
 
 
-def flatten(x, path=""):
+def flatten(x, path="", mask=False, live=False):
     if isinstance(x, dict):
+        live = live or x.get("完") is False
         for k, v in x.items():
             # 第一层是整页（黄金、原油的第一页也叫「现在」）：整页不能被当成「现在」那行跳过，
             # 不然金价历次大跌那张表改了没人管（11-19 查出来补的）
             if k not in IGNORE or (path == "" and isinstance(v, dict) and "标题" in v):
-                yield from flatten(v, f"{path}/{k}")
+                yield from flatten(v, f"{path}/{k}", mask, live)
     elif isinstance(x, list):
         for i, v in enumerate(x):
-            yield from flatten(v, f"{path}[{i}]")
+            yield from flatten(v, f"{path}[{i}]", mask, live)
     else:
-        yield path, x
+        yield path, (LIVE_NUM.sub("#", x) if mask and live and isinstance(x, str) else x)
 
 
 def diff():
@@ -59,13 +64,14 @@ def diff():
             changes.append({"图": t["名"], "位置": "全部", "原来": None, "现在": "首次生成，尚未认可"})
             continue
         try:
-            cur = dict(flatten(json.loads(cur_path(t).read_text())["显示"]))
-            old = dict(flatten(json.loads(approved_path(t).read_text())))
+            cd, od = json.loads(cur_path(t).read_text())["显示"], json.loads(approved_path(t).read_text())
+            cur, old = dict(flatten(cd)), dict(flatten(od))                       # 写进记录的原样
+            cm, om = dict(flatten(cd, mask=True)), dict(flatten(od, mask=True))   # 对比用的：进行中那一轮只比说法
         except (OSError, ValueError, KeyError, TypeError) as e:   # 一个题目对比不了：当作有变动、要人看，不拖垮别的题目
             changes.append({"图": t["名"], "位置": "全部", "原来": None, "现在": f"对比不了：{type(e).__name__}"})
             continue
         changes += [{"图": t["名"], "位置": k, "原来": old.get(k), "现在": cur.get(k)}
-                    for k in sorted(set(cur) | set(old)) if old.get(k) != cur.get(k)]
+                    for k in sorted(set(cur) | set(old)) if om.get(k) != cm.get(k)]
     OUT.write_text(json.dumps({"待复核数": len(changes), "变动": changes}, ensure_ascii=False, indent=1))
     return changes
 

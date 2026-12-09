@@ -405,14 +405,15 @@ def build():
         inside = b_lo <= cd_ <= b_hi
         rule = f"大底规律说：这一轮最低价出在 {K.fmt_ym_range(b_lo, b_hi)}"
         if cur["已确认"]:
-            fail = {"字": f"大底已确认在 {K.fmt_ymd(cd_)}，{'落在' if inside else '不在'}规律时间里", "依据": rule}
+            fail = {"字": f"大底已确认在 {K.fmt_ymd(cd_)}，{'落在' if inside else '不在'}规律时间里", "依据": rule, "完": True}
         elif inside:
-            fail = {"字": f"比特币 {K.fmt_ymd(cd_)} 创本轮新低 {price}，落在大底时间里", "依据": rule + "；再创新高才算大底确认"}
+            fail = {"字": f"比特币 {K.fmt_ymd(cd_)} 创本轮新低 {price}，落在大底时间里", "依据": rule + "；再创新高才算大底确认",
+                    "完": False}   # 「完」：这一轮还没结束，新低的价位日期跟着行情走，复核闸只比说法（见 review.LIVE_NUM）
         elif today <= b_hi:
             fail = {"字": f"{K.fmt_ymd(b_hi)}前比特币没跌破 {price}，大底规律这一轮不灵",
-                    "依据": f"{K.fmt_ymd(cd_)}的低点是 {price}；" + rule + "，到时没跌破就算不灵"}
+                    "依据": f"{K.fmt_ymd(cd_)}的低点是 {price}；" + rule + "，到时没跌破就算不灵", "完": False}
         else:
-            fail = {"字": f"大底规律这一轮不灵，最低在 {K.fmt_ymd(cd_)}", "依据": rule}
+            fail = {"字": f"大底规律这一轮不灵，最低在 {K.fmt_ymd(cd_)}", "依据": rule, "完": True}
     trust = "可信度：美股＞比特币＞以太坊；只信方向，不信价位"
 
     # 对现在：按今年、明年两列的结论和比特币时间线，自动写一句大白话（2026-11-18：不被解释也能看懂）

@@ -401,6 +401,20 @@ def main():
     case("总表明年：元旦白天四年周期还在 26 年，总表也说 27 年", "27年" in a and "28年" not in a)
     case("总表明年：四年周期到了 27 年，总表跟着说 28 年", "28年" in b and "27年标普" not in b)
 
+    # 复核闸：还在进行的那一轮（"完": False）只比说法不比数字（12-09 比特币一路创新低，同一处天天挂待复核）
+    import review as R
+
+    def same(a, b):
+        return dict(R.flatten(a, mask=True)) == dict(R.flatten(b, mask=True))
+    row = {"名": "25年顶（这轮）", "最深": "-53%", "完": False, "见底": "未确认",
+           "依据": "见顶 25年10月6日 12.5万，最低 26年6月30日 5.9万；再高过顶才算见底"}
+    newlow = dict(row, 最深="-66%", 依据="见顶 25年10月6日 12.5万，最低 26年12月5日 4.3万；再高过顶才算见底")
+    case("复核闸：这一轮又创新低、只是数字变了，不挂待复核", same({"节奏": {"轮": [row]}}, {"节奏": {"轮": [newlow]}}))
+    case("复核闸：这一轮见底确认照样要认可", not same({"节奏": {"轮": [row]}}, {"节奏": {"轮": [dict(newlow, 完=True, 见底="420 天")]}}))
+    case("复核闸：这一轮说法变了照样要认可", not same({"节奏": {"轮": [row]}}, {"节奏": {"轮": [dict(row, 依据="见顶 25年10月6日 12.5万，见底 26年6月30日 5.9万")]}}))
+    case("复核闸：已结束的轮次数字变了照样要认可", not same({"节奏": {"轮": [dict(row, 完=True)]}}, {"节奏": {"轮": [dict(row, 完=True, 最深="-66%")]}}))
+    case("复核闸：记进改动记录的是原样数字，不是遮掉的", dict(R.flatten(newlow))["/最深"] == "-66%")
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 项通过" + (f"；不通过：{'、'.join(bad)}" if bad else ""))
     return 1 if bad else 0
