@@ -81,7 +81,9 @@ TOP_WINDOW_DAYS = 730
 BREAK_LOOKBACK_DAYS = 365
 HALVING_DIP_DAYS = 90
 HALVINGS = [D(2012, 11, 28), D(2016, 7, 9), D(2020, 5, 11), D(2024, 4, 20)]
-NEXT_HALVING_HEIGHT = 1_050_000
+# 第 i 次减半出在第 HALVING_BLOCKS×i 块，下次减半的高度按 HALVINGS 有几个算：2028 年那次减半后只在上面加一个日子
+# （12-09 回放查出：原来下次高度和程序里两个高度都写死，加日子漏改一处，推算的下次减半会差四年，自检还照样过）
+HALVING_BLOCKS = 210_000
 TEN_MIN_BLOCKS_PER_DAY = 144
 
 # ── 联动 ───────────────────────────────────────────────────

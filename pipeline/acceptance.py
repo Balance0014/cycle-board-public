@@ -103,6 +103,23 @@ def same_pct(shown: str, stored: float) -> bool:
     return bool(m) and abs(int(m[1]) - stored * 100) <= 0.5 + 0.005 + 1e-9
 
 
+def alarm_ok(on: bool, shown: float, line: float, hit) -> bool:
+    """报警开关和图上的数对不对得上。图上的数四舍五入到 2 位小数，正好压在报警线上时开着关着都认
+    （12-09 回放查出：2018-12-17 比特币是 200 周均线的 1.003 倍，图上 1.00、没报警，原来被当成对不上，比特币周期整页回到上一版）；
+    离线远一点照样要对上。"""
+    return on == hit(shown) or abs(shown - line) < 0.005 + 1e-9
+
+
+def full_year_cuts(r2: dict, asof: str) -> list:
+    """图二的第一次降息里，图五能算「1 年后金价」的那些：之后满 1 年、金价都在图五的统计期里（统计只到上一年 12 月）。
+    12-09 回放查出：原来跟图二全部降息比，每有新一轮降息，之后约 15 个月图五整页验收不过、一直停在上一版
+    （2019-08 降息 → 到 2021-01；2024-09 降息 → 到 2026-01）。"""
+    import board5 as B5
+    S = B5.Study(dt.date.fromisoformat(asof))
+    return [x for x in r2["明细"]["事件"] if x["类"] == "C" and x["日期"][:10] >= K.GOLD_START.isoformat()
+            and S.ret(B5.ym(dt.date.fromisoformat(x["日期"][:10])) + 1, 12) is not None]
+
+
 def check_word(label, k, n, base, word):
     """「有用 / 有点用 / 跟平时一样」必须和数字对得上，符合词表里的定义（defs.verdict_word）。"""
     d = k / n - base if n else 0
@@ -275,7 +292,8 @@ def run(today=None, skip=()):
     # 8 已过去的历史事实不许变（独立复核 11-18 对过）：四次减半前后最大回撤
     with part('board1'):
         dips = [round(d["最大回撤"], 3) for d in res["明细"]["减半坑（不上板）"]["各次"]]
-        check(dips == [-0.218, -0.313, -0.521, -0.232], f"减半前后回撤变了：{dips}")
+        # 只比冻结过的前 4 次：2028 年那次减半加进口径表后清单会变长，原来整串比、四年周期整页会被退回（12-09 回放查出）
+        check(dips[:4] == [-0.218, -0.313, -0.521, -0.232], f"减半前后回撤变了：{dips}")
 
     # 9 图二 利率周期：1954–2025 的每一次第一次加息/降息，11-18 由两套独立程序各算一遍对上，之后不许变
     with part('board2'):
@@ -343,8 +361,7 @@ def run(today=None, skip=()):
                   f"图五「{row['名']}」图上的词或平时和明细对不上")
         check(";".join(b["跌破"] for b in r5["明细"]["跌两成"][str(K.GOLD_BEAR)] if b["跌破"] < "2026") == GOLD_BEAR_FROZEN,
               "图五 历史上金价跌超两成的月份变了，要人工核对数据源")
-        cuts = [x for x in r2["明细"]["事件"] if x["类"] == "C" and x["日期"][:10] >= K.GOLD_START.isoformat()]
-        check(r5["明细"]["降息"]["12"]["n"] == len(cuts), "图五 第一次降息的次数和图二的不是同一套")
+        check(r5["明细"]["降息"]["12"]["n"] == len(full_year_cuts(r2, r5["显示"]["数据截至"])), "图五 第一次降息的次数和图二的不是同一套")
         check(sum(not c["完"] for c in g8["轮"]) <= 1, "图五 每一轮的表里没完的不止一轮")
         import board5 as B5
         calm = [{"名": "离历史最高", "报警": False, "值": "-10%"}]
@@ -741,7 +758,8 @@ def run(today=None, skip=()):
                  "离这轮顶": [round(dd4(d), 2) for d in ends4 + [day4]]}
         for s_ in g6["信号"]:
             check(s_["走势"] == want4[s_["名"]], f"图四 {s_['名']} 走势图的数和原始数据重算的对不上")
-            check(s_["报警"] == (s_["走势"][-1] <= s_["报警线"]), f"图四 {s_['名']} 报警开关和数值对不上")
+            check(alarm_ok(s_["报警"], s_["走势"][-1], s_["报警线"], lambda v: v <= s_["报警线"]),
+                  f"图四 {s_['名']} 报警开关和数值对不上")
         page4 = next((ROOT / "build").glob("board4__01*.html"), None)
         if page4:
             counts = [len(x.split()) for x in re.findall(r'<polyline points="([^"]*)"', page4.read_text())]

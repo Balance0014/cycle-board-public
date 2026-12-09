@@ -154,9 +154,12 @@ def stats_for(S: Study, ma_k, th_pre):
     nq12 = count(H, lambda e: (lambda r: None if r is None else r > 0)(S.daily_ret(S.nq, e["日期"], 12)))
     gs12 = count(H, lambda e: None if ym(e["日期"]) + 12 not in S.gs else S.gs[ym(e["日期"]) + 12] > S.gs[ym(e["日期"])])
     rec36 = count(H, lambda e: S.rec_within(ym(e["日期"]), 36) if S.rec_ok(ym(e["日期"]), 36) else None)
-    pos = [e for e in H if S.spread(e) > 0]
+    # 加息当月的十年期月均利率要到下月初才公布：比最新月均还新的加息先不分利差正负，月均出了再算
+    # （12-09 回放查出：原来从加息第二天到月底，图二整页出错、回到上一版，如 2022-03-18；中间真缺月照样出错）
+    known = [e for e in H if ym(e["日期"]) <= max(S.gs)]
+    pos = [e for e in known if S.spread(e) > 0]
     norec12 = count(pos, lambda e: (not S.rec_within(ym(e["日期"]), 12)) if S.rec_ok(ym(e["日期"]), 12) else None)
-    inv = [e for e in H if S.spread(e) <= 0]
+    inv = [e for e in known if S.spread(e) <= 0]
     inv_rec = count(inv, lambda e: S.rec.get(ym(e["日期"])) == 1 or S.rec_within(ym(e["日期"]), 12))
     btc = [S.daily_ret(S.btc, e["日期"], 12) for e in H]
     btc = [r for r in btc if r is not None]

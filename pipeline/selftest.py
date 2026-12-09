@@ -415,6 +415,71 @@ def main():
     case("复核闸：已结束的轮次数字变了照样要认可", not same({"节奏": {"轮": [dict(row, 完=True)]}}, {"节奏": {"轮": [dict(row, 完=True, 最深="-66%")]}}))
     case("复核闸：记进改动记录的是原样数字，不是遮掉的", dict(R.flatten(newlow))["/最深"] == "-66%")
 
+    # 11 历史回放查出的（12-09，pipeline/replay.py 把「今天」拨回 2018–2026 每一天跑；每条一正一反）
+    import board2
+
+    # 11a 图二：加息当月的十年期月均要到下月初才公布，这几天照样算；中间真缺月照样出错
+    def rate_ok(drop):
+        S_ = board2.Study(dt.date.today())
+        S_.gs = {m: v for m, v in S_.gs.items() if not drop(m)}
+        try:
+            board2.stats_for(S_, *K.RATE_VARIANTS[0])
+            return True
+        except KeyError:
+            return False
+    hs2 = [board2.ym(e["日期"]) for e in board2.stats_for(board2.Study(dt.date.today()), *K.RATE_VARIANTS[0])["事件"] if e["类"] == "H"]
+    case("图二：加息当月十年期月均还没出（加息第二天到月底），照样算、不整页出错", rate_ok(lambda m: m >= hs2[-1]))
+    case("图二：中间缺了某次加息那个月的月均（后面的月都有），照样出错", not rate_ok(lambda m: m == hs2[-2]))
+
+    # 11b 图五：第一次降息要满 1 年、进了统计期（上一年 12 月）才算，跟图二比的是这一批
+    ev5 = {"明细": {"事件": [{"日期": "2019-08-01", "类": "C"}, {"日期": "2022-03-17", "类": "H"}, {"日期": "2024-09-19", "类": "C"}]}}
+    got = [x["日期"] for x in acceptance.full_year_cuts(ev5, "2025-12-31")]
+    case("图五：新一轮降息还没满 1 年（24-09 降息、25 年底），不算跟图二对不上", got == ["2019-08-01"], str(got))
+    got = [x["日期"] for x in acceptance.full_year_cuts(ev5, "2026-01-05")]
+    case("图五：满 1 年进了统计期就要算进来，漏了照样拦", got == ["2019-08-01", "2024-09-19"], str(got))
+
+    # 11c 四年周期格子的悬停说明：例外年份加「最多 / 最少」放不下就不列例外年份；放得下照样列
+    w = board1.year_why("纳指", 2, 7, 11, K.direction_label(7, 11), ["1974", "1978", "1990", "1994"], "；涨的次数和涨幅都是四种年份里最少")
+    case("四年周期：4 个例外年份加「最少」超 60 字，不列例外年份（18 年底原来整页退回）",
+         len(w) <= K.TIP_MAX and "例外" not in w and w.endswith("最少"), w)
+    w = board1.year_why("纳指", 3, 11, 13, K.direction_label(11, 13), ["1987", "2011"], "；涨的次数和涨幅都是四种年份里最多")
+    case("四年周期：放得下照样列例外年份", "例外是 1987、2011 年" in w and len(w) <= K.TIP_MAX, w)
+
+    # 11d 下次减半：高度按减半表有几个算（减半表退到 23 年底只有 3 次，推算的是 24 年 4 月那次）；减半日抄错自检照样报
+    blk = board1.Series([r for r in fetch.parse("btc", "BlkCnt") if r[0] < dt.date(2024, 1, 1)])
+    real_h = K.HALVINGS
+    try:
+        K.HALVINGS = real_h[:3]
+        nh = board1.next_halving(blk)
+        K.HALVINGS = real_h[:2] + [dt.date(2020, 6, 30)]
+        nh_bad = board1.next_halving(blk)
+    finally:
+        K.HALVINGS = real_h
+    case("下次减半：减半表少一次（当作 23 年底），推算的还是下一次减半、误差 1 个月内",
+         abs((dt.date.fromisoformat(nh["估计日"]) - dt.date(2024, 4, 20)).days) <= 30 and abs(nh["回推2020减半误差块数"]) <= 300,
+         json.dumps(nh, ensure_ascii=False))
+    case("下次减半：减半日抄错，自检照样报误差过大", abs(nh_bad["回推2020减半误差块数"]) > 300, json.dumps(nh_bad, ensure_ascii=False))
+
+    # 11f 政策利率核对：实际成交利率偶尔出界一个工作日不报红；连着几天出界照样报
+    crosscheck = importlib.reload(crosscheck)
+
+    def policy(out_days):
+        ds = [dt.date(2026, 6, 1) + dt.timedelta(days=i) for i in range(200)]
+        crosscheck.parse = lambda key: ([(d, 2.0) for d in ds] if key == "target_lo" else [(d, 2.25) for d in ds] if key == "target_hi"
+                                        else [(d, 2.30 if d in out_days else 2.10) for d in ds])
+        return crosscheck.check_policy()
+    r = policy({dt.date(2026, 12, 8)})
+    case("政策利率核对：资金面抽紧出界一个工作日（如 2019-09-17），不报红", r["通过"] is True, json.dumps(r, ensure_ascii=False))
+    r = policy({dt.date(2026, 12, 8), dt.date(2026, 12, 9), dt.date(2026, 12, 10)})
+    case("政策利率核对：连着几个工作日出界照样报", r["通过"] is False, json.dumps(r, ensure_ascii=False))
+
+    # 11e 报警开关：图上的数四舍五入后正好压线，开着关着都认；离线远一点照样拦
+    le1 = (lambda v: v <= 1.0)
+    case("报警开关：正好压线（1.003 写 1.00、没报警）不算对不上",
+         acceptance.alarm_ok(False, 1.0, 1.0, le1) and acceptance.alarm_ok(True, 1.0, 1.0, le1))
+    case("报警开关：离线一格（0.99 没报警、1.01 报了警）照样拦",
+         not acceptance.alarm_ok(False, 0.99, 1.0, le1) and not acceptance.alarm_ok(True, 1.01, 1.0, le1))
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 项通过" + (f"；不通过：{'、'.join(bad)}" if bad else ""))
     return 1 if bad else 0

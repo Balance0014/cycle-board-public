@@ -164,19 +164,20 @@ def next_halving(blk: Series):
     for d, v in zip(blk.d, blk.v):
         c += v
         cum[d] = c
-    known = K.HALVINGS[-1] - K.DAY            # 第 840000 块出在 2024-04-20 世界时 0 点后几分钟
-    offset = 840_000 - cum[known]
+    known = K.HALVINGS[-1] - K.DAY            # 最后一次减半那一块（如第 840000 块出在 2024-04-20 世界时 0 点后几分钟）
+    last_h = K.HALVING_BLOCKS * len(K.HALVINGS)   # 高度按第几次减半算，不写死（12-09 回放查出，见 defs.HALVING_BLOCKS）
+    offset = last_h - cum[known]
     height = cum[blk.last] + offset
     paces = {
         "近365天": sum(v for d, v in blk.between(blk.last - dt.timedelta(days=364), blk.last)) / 365,
         "近90天": sum(v for d, v in blk.between(blk.last - dt.timedelta(days=89), blk.last)) / 90,
         "10分钟一块": K.TEN_MIN_BLOCKS_PER_DAY,
     }
-    remain = K.NEXT_HALVING_HEIGHT - height
+    remain = last_h + K.HALVING_BLOCKS - height
     est = {k: blk.last + dt.timedelta(days=remain / p) for k, p in paces.items()}
-    # 自检：用同样方法回推 2020 年减半（第 630000 块），误差应在 1 天内
+    # 自检：用同样方法回推上一次减半（现在是 2020 年第 630000 块），误差应在 1 天内
     check_day = K.HALVINGS[-2] - K.DAY
-    check_err = cum[check_day] + offset - 630_000
+    check_err = cum[check_day] + offset - (last_h - K.HALVING_BLOCKS)
     return {"当前高度": int(height), "剩余块数": int(remain), "出块速度": {k: round(p, 1) for k, p in paces.items()},
             "估计日": est["近365天"].isoformat(), "最早": min(est.values()).isoformat(),
             "最晚": max(est.values()).isoformat(), "回推2020减半误差块数": int(check_err)}
@@ -203,6 +204,27 @@ def big_month_linkage(nq: Series, other: Series, start: dt.date):
 
 
 # ── 组装看板显示内容 ────────────────────────────────────────────
+def count_line(up, n, lab, when, odd=()):
+    """格子悬停的依据：按格子上的字说「几轮里几轮」，少数的例外年份也列出来（4 个以内）。"""
+    if "涨" in lab:
+        s = f"{n} 轮里 {up} 轮{when}收涨"
+    elif "跌" in lab:
+        s = f"{n} 轮里 {n - up} 轮{when}收跌"
+    else:
+        return f"{n} 轮里 {up} 轮{when}收涨、{n - up} 轮收跌"
+    return s + (f"；例外是 {'、'.join(odd)} 年" if 0 < len(odd) <= 4 else "")
+
+
+def year_why(name, c, up, n, lab, odd, extra=""):
+    """总表一格的悬停说明：几轮里几轮（带例外年份）＋是不是四种年份里最多 / 最少（extra）。
+    放不下 TIP_MAX 字就不列例外年份（12-09 回放查出：18 年底纳指中期选举年 4 个例外加「最少」共 65 字，
+    四年周期整页回到上一版；现在纳指大选前一年 2 个例外 56 字，再多一个例外就超）。"""
+    head = f"{name} {K.CYCLE_NAMES[c]}："
+    why = head + count_line(up, n, lab, "全年", odd) + extra
+    return why if len(why) <= K.TIP_MAX else head + count_line(up, n, lab, "全年") + extra
+
+
+
 def so_main_line(today, checks, marks):
     """总表「对现在」：今年、明年两列的结论 + 比特币时间线。放不下（最多 K.SO_MAX 字）就去掉「快过完了」、比特币那句说短。"""
     cy_, ny_ = K.cycle_year(today.year), K.cycle_year(today.year + 1)
@@ -288,16 +310,6 @@ def build():
         others = max(counts[o][0] / counts[o][1] for o in range(4) if o != c and counts[o][1])
         return bool(n) and k / n >= floor and k / n - others >= K.EDGE - 1e-9, others
 
-    def count_line(up, n, lab, when, odd=()):
-        """格子悬停的依据：按格子上的字说「几轮里几轮」，少数的例外年份也列出来（4 个以内）。"""
-        if "涨" in lab:
-            s = f"{n} 轮里 {up} 轮{when}收涨"
-        elif "跌" in lab:
-            s = f"{n} 轮里 {n - up} 轮{when}收跌"
-        else:
-            return f"{n} 轮里 {up} 轮{when}收涨、{n - up} 轮收跌"
-        return s + (f"；例外是 {'、'.join(odd)} 年" if 0 < len(odd) <= 4 else "")
-
     rows = []
     for name, s in assets.items():
         cells = []
@@ -308,11 +320,8 @@ def build():
             n, up = x["n"], x["up"]
             lab = K.direction_label(up, n)
             odd = [y for y, r in x["years"].items() if (r <= 0) == ("涨" in lab)]
-            why = f"{name} {K.CYCLE_NAMES[c]}：" + count_line(up, n, lab, "全年", odd)
-            if c == best:
-                why += "；涨的次数和涨幅都是四种年份里最多"
-            elif c == worst:
-                why += "；涨的次数和涨幅都是四种年份里最少"
+            why = year_why(name, c, up, n, lab, odd, "；涨的次数和涨幅都是四种年份里最多" if c == best
+                           else "；涨的次数和涨幅都是四种年份里最少" if c == worst else "")
             if name in ("比特币", "以太坊"):
                 k, m = top_share(name, c)
                 if m and k / m >= K.LEAN and c == 1:

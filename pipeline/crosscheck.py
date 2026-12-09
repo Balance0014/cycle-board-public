@@ -194,10 +194,12 @@ def check_policy():
     lo, hi = dict(parse("target_lo")), dict(parse("target_hi"))
     days = [(d, v) for d, v in parse("dff") if d in lo and d in hi]
     out = [d.isoformat() for d, v in days if not lo[d] - 0.01 <= v <= hi[d] + 0.01]
-    recent_out = [d for d in out if d >= days[-30][0].isoformat()]
+    # 近 30 天出界 2 个工作日以上才报（周末沿用周五的数，不算）：资金面抽紧时实际成交利率偶尔出界一天，不是数据错
+    # （12-09 回放查出：2019-09-17 回购市场抽紧，2.30% 高过上限 2.25%，原来这一天让核对报红整整 30 天）
+    recent_out = [d for d in out if d >= days[-30][0].isoformat() and dt.date.fromisoformat(d).weekday() < 5]
     share = 1 - len(out) / len(days)
     return {"项目": "政策利率", "对比天数": len(days), "落在区间里的比例": round(share, 4),
-            "通过": share >= 0.99 and not recent_out, "明细": out[-20:]}
+            "通过": share >= 0.99 and len(recent_out) < 2, "明细": out[-20:]}
 
 
 CHECKS = (("标普月均价", check_sp), ("btc 年末价", lambda: check_crypto("btc", "BTC-USD", 2015)),
