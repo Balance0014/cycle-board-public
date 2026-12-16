@@ -23,8 +23,9 @@ let TITLE = "看板"
 let FAIL_DAYS = 2           // 「更新」（最后一次成功发布）超过 2 天才报红：云端每天两班，GitHub 定时经常晚几个小时；
                             // 超过 2 天＝至少整整一天两班都没跑成，偶尔一班失败不报
 // 置顶项目（XEN 流通进度，2026-11-18：项目放最上面，和周期模型图 N 分开）。云端每天查一次，有自己的断更报警：
-//   当天没取到能用的数 → 橙；连续两班都没取到（最近成功已过 PIN_FAIL_DAYS 天）→ 红；
+//   一班没取到 → 不变色，只在它子菜单第一行写明；连着 PIN_FAIL_RUNS 班没取到 → 橙；最近成功已过 PIN_FAIL_DAYS 天 → 红；
 //   网站超过 PIN_SITE_DAYS 天没重算未来释放曲线 → 橙（平时 2–6 天一次；它的卡片每小时刷新，标的「更新时间」只是曲线重算时间）。
+let PIN_FAIL_RUNS = 2
 let PIN_FAIL_DAYS = 3
 let PIN_SITE_DAYS = 7
 
@@ -228,7 +229,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return Pin(dir: dir, note: a, alarm: a, level: 2)
             }
             if let failed = failed {
-                let a = "⚠︎ \(name) 这次没取到新数：\(failed)；表还是上次的"
+                let runs = (p["连续失败"] as? Int) ?? PIN_FAIL_RUNS
+                if runs < PIN_FAIL_RUNS {
+                    return Pin(dir: dir, note: "这一班没取到新数（\(failed)），下一班再取；表还是上次的", alarm: nil, level: 0)
+                }
+                let a = "⚠︎ \(name) 连着 \(runs) 班没取到新数：\(failed)；表还是上次的"
                 return Pin(dir: dir, note: a, alarm: a, level: 1)
             }
             if siteAge >= PIN_SITE_DAYS {

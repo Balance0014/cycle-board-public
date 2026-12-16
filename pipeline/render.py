@@ -551,7 +551,7 @@ def _topic(t, review, hashes, asofs, alarms, pinned, latest) -> list:
     data = json.loads((ROOT / "results" / f"{t['键']}.json").read_text())["显示"]
     if t.get("置顶"):   # 项目类有自己的断更判断（菜单程序看这两个日期），不拉低周期题目的「数据截至」
         pinned.append({"目录": t["目录"], "网站截至": data["网站截至"], "最近成功": data["最近成功"],
-                       "失败": data["失败"]})
+                       "失败": data["失败"], "连续失败": data.get("连续失败", 2 if data["失败"] else 0)})
     elif data["数据截至"]:   # 只有月度和每周数据的题目（原油）不拉低「数据截至」，断更由验收的新鲜度检查拦
         asofs.append(data["数据截至"])
     # 菜单最上面的报警：每个响了报警的题目一条——报警字（信号卡自带，直接拼名字和状态会读成「比200周均线低于均线」）

@@ -480,6 +480,18 @@ def main():
     case("报警开关：离线一格（0.99 没报警、1.01 报了警）照样拦",
          not acceptance.alarm_ok(False, 0.99, 1.0, le1) and not acceptance.alarm_ok(True, 1.01, 1.0, le1))
 
+    # 12 XEN：连着几班没取到要数对（菜单满 2 班才亮橙色），成功一班归零
+    import xen
+    r = {"显示": {"失败": None}, "明细": {}}
+    seen = []
+    for _ in range(2):
+        xen.mark_failed(r, ValueError("自检不过：本次曲线不是日级"), dt.date(2026, 12, 14))
+        seen.append(r["显示"]["连续失败"])
+    case("XEN：第一班没取到记 1、第二班记 2，原因照写", seen == [1, 2] and r["显示"]["失败"] == "新算出的表没过自检", str(r))
+    r = {"显示": {"失败": None}, "明细": {}}   # 成功那班整段重新出表，不带「连续失败」
+    xen.mark_failed(r, ValueError("网络请求失败"), dt.date(2026, 12, 15))
+    case("XEN：中间成功过一班，再失败从 1 数起", r["显示"]["连续失败"] == 1, str(r))
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 项通过" + (f"；不通过：{'、'.join(bad)}" if bad else ""))
     return 1 if bad else 0

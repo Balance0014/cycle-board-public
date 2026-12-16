@@ -157,6 +157,15 @@ def _plain(exc):
     return "取数出错"
 
 
+def mark_failed(result, exc, today):
+    """这一班没取到：记原因，并数连着几班没取到（成功那班重新出表，自然归零）。
+    菜单连着两班没取到才亮橙色，只一班没取到只写在 XEN 子菜单里（12-14 网站临时给了不够细的曲线，下一班就好，橙色白亮半天）。"""
+    d = result["显示"]
+    d["连续失败"] = d.get("连续失败", 1 if d.get("失败") else 0) + 1
+    d["失败"] = _plain(exc)
+    result["明细"]["失败详情"] = f"{today.isoformat()} {str(exc)[:300]}"
+
+
 def _log_changes(old, new, today):
     """月份变了自动记一笔（不走复核闸，但并在「改动记录」里看得到）。"""
     lines = []
@@ -218,8 +227,7 @@ def build():
             got = dt.date.fromisoformat(last["fetched_at_utc"][:10])
             old = {"显示": display(last, got, snaps), "明细": {"页面更新时间": last["source_updated"], "链上": last["chain"]}}
         result = old
-        result["显示"]["失败"] = _plain(exc)
-        result["明细"]["失败详情"] = f"{today.isoformat()} {str(exc)[:300]}"
+        mark_failed(result, exc, today)
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
