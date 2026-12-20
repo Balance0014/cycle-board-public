@@ -109,7 +109,77 @@ def case(name, ok, out=""):
         print(out[-2500:])
 
 
+def fred_tests():
+    import datetime as dt
+    import hashlib
+    from unittest.mock import patch as mock
+
+    import fetch
+
+    today = dt.date.today()
+    recent = today - dt.timedelta(days=1)
+    old = today - dt.timedelta(days=100)
+    series = {"gs10": fetch.SERIES["gs10"]}
+    filename = series["gs10"]["file"]
+    api = json.dumps({"count": 2, "observations": [
+        {"date": old.isoformat(), "value": "."},
+        {"date": recent.isoformat(), "value": "3.52"},
+    ]}).encode()
+    key = "mock-fred-key"
+    with mock.dict(os.environ, {"FRED_API_KEY": key}), mock.object(fetch, "http_get", return_value=api):
+        csv_data = fetch._download("gs10")
+        case("FRED 官方 API 和旧 CSV 使用同一解析口径", fetch._parse_fred(csv_data) == [(recent, 3.52)])
+
+    error = fetch.DownloadError("网站报错 403", f"https://example.org/?api_key={key}")
+    with mock.object(fetch, "http_get", side_effect=error):
+        try:
+            fetch._fred_api("GS10", key)
+        except fetch.DownloadError as exc:
+            case("FRED API 请求失败时日志不会包含密钥", key not in str(exc) and exc.__suppress_context__)
+        else:
+            case("FRED API 请求失败时日志不会包含密钥", False)
+
+    with mock.dict(os.environ, {"FRED_API_KEY": key}), \
+            mock.object(fetch, "http_get", side_effect=[error, csv_data]) as get:
+        case("FRED 官方 API 失败后可使用原 CSV", fetch._download("gs10") == csv_data and get.call_count == 2)
+    with mock.object(fetch, "http_get", return_value=b'{"count":2,"observations":[{}]}'):
+        try:
+            fetch._fred_api("GS10", key)
+        except fetch.DownloadError:
+            case("FRED API 拒绝不完整的响应", True)
+        else:
+            case("FRED API 拒绝不完整的响应", False)
+
+    with tempfile.TemporaryDirectory(prefix="fred-data-test-") as temp:
+        raw = Path(temp)
+        sources = raw / "sources.json"
+        snapshot = raw / filename
+        with mock.object(fetch, "RAW", raw), mock.object(fetch, "SOURCES", sources), mock.object(fetch, "SERIES", series):
+            with mock.object(fetch, "_download", return_value=csv_data):
+                original = fetch.fetch_all()["gs10"]
+            with mock.object(fetch, "_download", side_effect=error), mock("builtins.print"):
+                cached = fetch.fetch_all()["gs10"]
+            case("FRED 下载失败时用上次发布的数据，保留数据日期和下载时间",
+                 cached.get("沿用上次数据") and cached["下载时间"] == original["下载时间"]
+                 and snapshot.read_bytes() == csv_data and str(recent) in fetch.problems({"gs10": cached})[0]["问题"])
+
+            with mock.object(fetch, "_download", return_value=csv_data):
+                recovered = fetch.fetch_all()["gs10"]
+            case("FRED 恢复后清除告警", not recovered.get("这次失败"))
+
+            stale = f"observation_date,GS10\n{old},3.52\n".encode()
+            snapshot.write_bytes(stale)
+            sources.write_text(json.dumps({"gs10": {**original, "末日": str(old),
+                "文件校验值": hashlib.sha256(stale).hexdigest()}}))
+            with mock.object(fetch, "_download", side_effect=error), mock("builtins.print"):
+                expired = fetch.fetch_all()["gs10"]
+            case("FRED 缓存超过数据公布周期时退回旧图", not snapshot.exists()
+                 and expired.get("这次失败") and not expired.get("沿用上次数据"))
+
+
 def main():
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    fred_tests()
     # 1 正常（断网）：整次成功、没有题目出错；第二来源连不上＝「没核成」，不算「对不上」
     d = copy()
     rc, broken, out = run(d)
@@ -290,7 +360,6 @@ def main():
          and {k: v for k, v in after.items() if k != "云端失败"} == {k: v for k, v in before.items() if k != "云端失败"})
 
     # 8 菜单提示的拼法：数据停太久、这次没取到，按每条数据自己的节奏
-    sys.path.insert(0, str(ROOT / "pipeline"))
     import datetime as dt
     import fetch
     reg = {k: {"末日": "2026-11-19"} for k in fetch.SERIES}

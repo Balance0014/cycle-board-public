@@ -31,8 +31,23 @@ jobs:
       - name: 安装中文字体
         id: fonts
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+      - name: 恢复上一次的 FRED 数据
+        if: github.event.repository.private && github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v5
+        id: fred-cache
+        with:
+          path: data/raw/fred_*.csv
+          key: fred-data-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fred-data-v1-
+      - name: 记录恢复的 FRED 文件版本
+        id: fred-before
+        env:
+          SNAPSHOT: ${{ hashFiles('data/raw/fred_*.csv') }}
+        run: echo "hash=$SNAPSHOT" >> "$GITHUB_OUTPUT"
       - name: 下载、第二来源核对、计算、复核对比、出图、验收
         id: run
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python -I pipeline/run_all.py
       - name: 有变化才提交（验收不过走不到这一步）
         id: push
@@ -45,6 +60,30 @@ jobs:
           git commit -q -m "每日更新：数据截至 $ASOF"
           git pull -q --rebase   # 跑的这两分钟里有人推了程序改动，先接上再推，免得推不上去整班白跑
           git push
+      - name: 检查 FRED 快照是否可保存
+        if: github.event.repository.private && github.ref == 'refs/heads/main'
+        id: fred-check
+        shell: python {0}
+        run: |
+          import json, os, sys
+          from pathlib import Path
+
+          sys.path.insert(0, "pipeline")
+          from fetch import SERIES
+
+          sources = json.loads(Path("data/sources.json").read_text())
+          state = json.loads(Path("看板/状态.json").read_text())
+          fred = [sources.get(key, {}) for key, spec in SERIES.items() if spec["file"].startswith("fred_")]
+          ready = all(s.get("文件校验值") and not s.get("这次失败") and not s.get("旧历史被改") for s in fred)
+          if ready and not state["出错"] and state["第二来源核对通过"]:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("ready=true", file=output)
+      - name: 保存验收通过的 FRED 数据
+        if: steps.fred-check.outputs.ready == 'true' && hashFiles('data/raw/fred_*.csv') != steps.fred-before.outputs.hash
+        uses: actions/cache/save@v5
+        with:
+          path: data/raw/fred_*.csv
+          key: fred-data-v1-${{ hashFiles('data/raw/fred_*.csv') }}
       # 11-25 加：整班没跑成（共用检查不过、装不上依赖、超时等），在上一次发布的状态文件里记一笔，菜单下次同步就橙色提示，
       # 不用等 2 天变红。跑了一半的东西全丢掉，只提交这一笔；下一班跑成功会整份重写状态文件，这一笔自动消失
       - name: 这一班没跑成：记进状态文件

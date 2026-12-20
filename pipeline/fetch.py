@@ -7,8 +7,11 @@ import datetime as dt
 import hashlib
 import io
 import json
+import math
+import os
 import re
 import ssl
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 SOURCES = ROOT / "data" / "sources.json"
 UA = {"User-Agent": "cycle-board/1.0 (research; https://x.com/balance0014)"}
+FRED_OBSERVATIONS = "https://api.stlouisfed.org/fred/series/observations"
 try:
     import certifi
     SSL_CTX = ssl.create_default_context(cafile=certifi.where())
@@ -209,6 +213,44 @@ def http_get(url: str, tries: int = 3, ua: bool = False) -> bytes:
     raise DownloadError(_why(err), f"{url}：{err}")
 
 
+def _fred_api(series_id: str, api_key: str) -> bytes:
+    params = urllib.parse.urlencode({
+        "series_id": series_id, "api_key": api_key, "file_type": "json",
+        "sort_order": "asc",
+    })
+    try:
+        data = json.loads(http_get(f"{FRED_OBSERVATIONS}?{params}"))
+    except DownloadError as e:
+        # API v1 把密钥放在查询参数里，不能把下载异常里的 URL 带到日志。
+        raise DownloadError(e.reason, "FRED 官方 API") from None
+    except ValueError:
+        raise DownloadError("官方 API 数据格式异常", series_id) from None
+
+    rows = data.get("observations") if isinstance(data, dict) else None
+    if not rows or not isinstance(rows, list) or len(rows) != data.get("count"):
+        raise DownloadError("官方 API 数据不完整", series_id)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(("observation_date", series_id))
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("date"), str)
+                or not isinstance(row.get("value"), str)):
+            raise DownloadError("官方 API 数据格式异常", series_id)
+        writer.writerow((row["date"], row["value"]))
+    return output.getvalue().encode()
+
+
+def _download_fred(url: str) -> bytes:
+    series_id = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["id"][0]
+    api_key = os.environ.get("FRED_API_KEY", "").strip()
+    if api_key:
+        try:
+            return _fred_api(series_id, api_key)
+        except DownloadError as e:
+            print(f"⚠︎ FRED {series_id} 官方 API 没取到：{e.reason}，尝试 CSV")
+    return http_get(url)
+
+
 def _download(key: str) -> bytes:
     s = SERIES[key]
     if key == "sp500_monthly":
@@ -223,6 +265,8 @@ def _download(key: str) -> bytes:
         if not m:
             raise RuntimeError("世界银行大宗商品页上找不到月度价格文件，页面可能改版了")
         return http_get(m.group(1), ua=True)
+    if s["file"].startswith("fred_"):
+        return _download_fred(s["url"])
     if s["file"].startswith("cm_"):
         rows, url = [], s["url"]
         while url:
@@ -292,7 +336,10 @@ def _parse_imf(b: bytes):
 
 
 def parse(key: str, metric: str = "PriceUSD"):
-    b = (RAW / SERIES[key]["file"]).read_bytes()
+    return _parse(key, (RAW / SERIES[key]["file"]).read_bytes(), metric)
+
+
+def _parse(key: str, b: bytes, metric: str = "PriceUSD"):
     if key == "sp500_monthly":
         return _parse_shiller(b)
     if key == "gold":
@@ -329,6 +376,33 @@ def _fingerprint(rows, cutoff: str, start: str = "") -> str:
     return h.hexdigest()
 
 
+def _read_series(key: str, data: bytes):
+    rows = _parse(key, data)
+    if not rows:
+        raise RuntimeError("解析出 0 行")
+    if SERIES[key]["file"].startswith("fred_"):
+        if any(d1 >= d2 for (d1, _), (d2, _) in zip(rows, rows[1:])):
+            raise RuntimeError("数据日期重复或乱序")
+        if any(not math.isfinite(value) for _, value in rows):
+            raise RuntimeError("数据含非有限数值")
+    return rows
+
+
+def _backup_fred(key: str, path: Path, previous: dict, today: dt.date):
+    """只用与上次发布记录一致、仍在正常公布周期内的数据。"""
+    try:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != previous.get("文件校验值"):
+            return None
+        rows = _read_series(key, data)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    limit = MAX_AGE[key]
+    if limit is not None and (today - rows[-1][0]).days > limit:
+        return None
+    return data, rows
+
+
 def fetch_all(offline: bool = False) -> dict:
     """下载全部数据并登记来源。offline=True 时只用已有文件（本地调试用）。"""
     RAW.mkdir(parents=True, exist_ok=True)
@@ -338,20 +412,36 @@ def fetch_all(offline: bool = False) -> dict:
         f = RAW / s["file"]
         fresh = not offline
         prev = old.get(key, {})
-        try:   # 一条数据下载或解析失败不中断别的（11-24 前任何一条出错整次更新都失败）
+        failure = None
+        try:   # 写入前解析，避免失败的下载覆盖已有数据。
             if offline and not f.exists():   # 公开版不附带原始文件：离线时缺哪条就记哪条没取到，不偷偷下载
                 raise RuntimeError(f"离线模式缺少原始文件 {s['file']}，先不加 --offline 跑一次")
+            b = _download(key) if fresh else f.read_bytes()
+            rows = _read_series(key, b)
+            if fresh and s["file"].startswith("fred_") and prev.get("末日", "") > rows[-1][0].isoformat():
+                raise RuntimeError("新下载的数据比上次发布的旧")
             if fresh:
-                f.write_bytes(_download(key))
-            b = f.read_bytes()
-            rows = parse(key)
-            if not rows:
-                raise RuntimeError("解析出 0 行")
+                with tempfile.NamedTemporaryFile(dir=RAW, delete=False) as pending:
+                    tmp = Path(pending.name)
+                    try:
+                        pending.write(b)
+                        pending.close()
+                        tmp.replace(f)
+                    finally:
+                        tmp.unlink(missing_ok=True)
         except Exception as e:  # noqa: BLE001
-            f.unlink(missing_ok=True)   # 坏文件不留：用到它的题目会出错、回到上一版，不会拿坏数算
-            reg[key] = {**prev, "名称": s["名称"], "这次失败": short_reason(e)}
+            failure = short_reason(e)
             print(f"⚠︎ {s['名称']} 这次没取到：{e}")
-            continue
+            backup = (_backup_fred(key, f, prev, dt.date.today())
+                      if not offline and s["file"].startswith("fred_") else None)
+            if backup is None:
+                f.unlink(missing_ok=True)
+                reg[key] = {**prev, "名称": s["名称"], "这次失败": failure}
+                reg[key].pop("沿用上次数据", None)
+                continue
+            b, rows = backup
+            fresh = False
+            print(f"  沿用上次数据，到 {rows[-1][0]}")
         # 旧历史有没有被改：只比两次都有的那一段 [校验起点, 上次校验截止]。
         # 11-25 查出：标普日收盘只给最近 10 年，窗口一往前挪，最早几天掉出去，整段指纹就变，被当成「改了旧历史」
         # （11-24 前这会让整个看板停更）。滚动窗口的数据把校验起点放在窗口里面一年多，窗口越过它再重新定。
@@ -380,6 +470,8 @@ def fetch_all(offline: bool = False) -> dict:
             "历史校验值": prev["历史校验值"] if hold else _fingerprint(rows, cutoff, start),
             "旧历史被改": changed,
         }
+        if failure:
+            reg[key].update({"这次失败": failure, "沿用上次数据": True})
     SOURCES.write_text(json.dumps(reg, ensure_ascii=False, indent=1))
     return reg
 
@@ -406,15 +498,24 @@ def problems(reg: dict = None, today: dt.date = None) -> list:
     reg = reg if reg is not None else json.loads(SOURCES.read_text())
     today = today or dt.date.today()
     out = []
+    fred_failures = {}
     for key, s in SERIES.items():
         r, name = reg.get(key, {}), s.get("简名") or s["名称"].split("（")[0]   # 只用来核对的数据没有简名，去掉括号里的说明
         if r.get("这次失败"):
-            out.append({"名": name, "问题": f"这次没取到：{r['这次失败']}"})
+            reason = r["这次失败"]
+            if r.get("沿用上次数据"):
+                out.append({"名": name, "问题": f"这次没取到新数，沿用上次数据（到 {r['末日']}）"})
+            elif s["file"].startswith("fred_"):
+                fred_failures.setdefault(reason, []).append(name)
+            else:
+                out.append({"名": name, "问题": f"这次没取到：{reason}"})
         last, days = r.get("末日"), MAX_AGE.get(key)
         if last and days and (today - dt.date.fromisoformat(last)).days > days:
             out.append({"名": name, "问题": f"停在 {cn_day(last)}，平时{s['公布']}，超过 {days} 天没新数"})
         if r.get("旧历史被改") is True and not s.get("会重估"):
             out.append({"名": name, "问题": "来源改了旧数据，要人核过（维护手册情况二）"})
+    for reason, names in fred_failures.items():
+        out.append({"名": "FRED 数据", "问题": f"这次没取到 {len(names)} 项（{reason}）：{'、'.join(names)}"})
     return out
 
 
