@@ -28,6 +28,17 @@ SHOWN = {"字", "数", "结论", "名", "标题", "周期", "之后", "平时", 
 # 每创一次新低就变，是跟着行情走的实时数（币价有 Coinbase 第二来源核对），只比说法不比数字；
 # 这一轮结束（"完" 变 True、「未确认」变天数）或说法变了照样要认可（12-09 比特币一路创新低、同一处挂了 5 天查出）
 LIVE_NUM = re.compile(r"\d[\d,.]*")
+# 新数据进来、官方修订旧数，历史统计里的样本数和比例会差 1（如「121/167」变「122/168」、「72%」变「73%」）：
+# 说法和判断词一个字没变，只是数字微动，不挂待复核，自动存成新的已认可版并在改动记录里记一行。
+# 12-22 景气页 22 处全是这种 ±1、挂了橙色叹号；之前回放里复核闸挂的大多也是这种。判断词、颜色、说法变了照样要人认可。
+def small(a, b) -> bool:
+    if not (isinstance(a, str) and isinstance(b, str)) or a == b or LIVE_NUM.sub("#", a) != LIVE_NUM.sub("#", b):
+        return False
+    for x, y in zip(LIVE_NUM.findall(a), LIVE_NUM.findall(b)):
+        x, y = float(x.replace(",", "")), float(y.replace(",", ""))
+        if abs(x - y) > max(1.0 if float(x).is_integer() and float(y).is_integer() else 0.0, 0.01 * max(abs(x), abs(y))) + 1e-9:
+            return False
+    return True
 
 
 def cur_path(t):
@@ -53,8 +64,8 @@ def flatten(x, path="", mask=False, live=False):
         yield path, (LIVE_NUM.sub("#", x) if mask and live and isinstance(x, str) else x)
 
 
-def diff():
-    changes = []
+def diff(absorb=True):
+    changes, drift = [], []
     for t in TOPICS:
         if t.get("置顶") or not cur_path(t).exists():   # 置顶项目不走复核闸（见 xen.py 开头）
             continue
@@ -70,8 +81,17 @@ def diff():
         except (OSError, ValueError, KeyError, TypeError) as e:   # 一个题目对比不了：当作有变动、要人看，不拖垮别的题目
             changes.append({"图": t["名"], "位置": "全部", "原来": None, "现在": f"对比不了：{type(e).__name__}"})
             continue
-        changes += [{"图": t["名"], "位置": k, "原来": old.get(k), "现在": cur.get(k)}
-                    for k in sorted(set(cur) | set(old)) if om.get(k) != cm.get(k)]
+        moved = [k for k in sorted(set(cur) | set(old)) if om.get(k) != cm.get(k)]
+        real = [k for k in moved if not small(om.get(k), cm.get(k))]
+        changes += [{"图": t["名"], "位置": k, "原来": old.get(k), "现在": cur.get(k)} for k in real]
+        if moved and not real and absorb:   # 只有数字微动：自动认可（见 small）
+            approved_path(t).write_text(json.dumps(cd, ensure_ascii=False, indent=1))
+            drift.append(f"{t['名']} {len(moved)} 处")
+    if drift:
+        title = f"## {(dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=8)).date().isoformat()} · 新数据让历史统计小幅变动（自动，结论没变）"
+        head, _, rest = LOG.read_text().partition("\n## ") if LOG.exists() else ("# 看板改动记录\n", "", "")
+        line = f"- 样本数或比例差 1：{'、'.join(drift)}；判断词和说法都没变"
+        LOG.write_text(head.rstrip() + "\n\n" + title + "\n" + line + ("\n\n## " + rest if rest else "\n"))
     OUT.write_text(json.dumps({"待复核数": len(changes), "变动": changes}, ensure_ascii=False, indent=1))
     return changes
 
@@ -114,7 +134,7 @@ def where(topic, path, disp):
 def approve(note: str, details=()):
     if not note.strip() or len(note) > 40:
         raise SystemExit("认可要写一句 40 字内的标题，细节另写：review.py --approve \"标题\" \"细节1\" \"细节2\"")
-    changes = diff()
+    changes = diff(absorb=False)
     disps = {t["名"]: json.loads(cur_path(t).read_text())["显示"] for t in TOPICS
              if not t.get("置顶") and cur_path(t).exists()}
     lines = [f"## {dt.date.today().isoformat()} · {note.strip()}"] + [f"- {x}" for x in details if x.strip()]
